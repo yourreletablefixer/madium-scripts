@@ -1,0 +1,1 @@
+{"Enabled":true,"MouseHitPrediction":false,"ShowSilentAimTarget":true,"HitChance":100,"ToggleKey":"RightAlt","TargetPart":"Head","SilentAimMethod":"Raycast","MouseHitPredictionAmount":0.165,"ClassName":"Universal Silent Aim - Averiias, Stefanuk12, xaxa","TeamCheck":false,"FOVRadius":360,"FOVVisible":true,"VisibleCheck":false}
