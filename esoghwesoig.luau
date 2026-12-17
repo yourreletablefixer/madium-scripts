@@ -79,12 +79,6 @@ local MainFileName = "dauxcc"
 local SelectedFile, FileToSave = "", ""
 local Options, Toggles = {}, {}
 
-local function is_aim_active()
-    return (SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled)
-        or (SilentAimSettings.AimMode == "Rage" and SilentAimSettings.RageEnabled)
-end
-Toggles.aim_Enabled = {Value = true}
-
 local Camera = workspace.CurrentCamera
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -505,7 +499,7 @@ local function getClosestPlayer()
 end
 
 -- ui creating & handling
-local ui_source = readfile("ui.luau")
+local ui_source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
 local demo_start = ui_source:find("\nlocal Window = Library:CreateWindow", 1, true)
 if demo_start then
     ui_source = ui_source:sub(1, demo_start - 1) .. "\nreturn Library"
@@ -531,12 +525,29 @@ local function add_subtab(tab, name)
 end
 
 local GeneralTab = Window:AddTab("General", Library.Icons.crosshairs)
+local Main = add_subtab(GeneralTab, "Main")
+local MainGroup = Main:AddGroup("Aim", Library.Icons.crosshairs)
+
+local enabled = MainGroup:AddCheckbox({Name = "Master Enabled", Default = SilentAimSettings.Enabled, Flag = "aim_Enabled", Callback = function(value)
+    if Toggles.aim_Enabled then Toggles.aim_Enabled.Value = value end
+    SilentAimSettings.Enabled = value
+    mouse_box.Visible = value
+end})
+Toggles.aim_Enabled = bind_control(Toggles, "aim_Enabled", enabled, SilentAimSettings.Enabled)
+MainGroup:AddKeybind({Name = "Aim key", Default = Enum.KeyCode.RightAlt, Flag = "aim_Enabled_KeyPicker", Callback = function()
+    Toggles.aim_Enabled:SetValue(not Toggles.aim_Enabled.Value)
+end})
+
+local aim_mode = MainGroup:AddDropdown({Name = "Aim Mode", Items = {"Legit", "Rage"}, Default = SilentAimSettings.AimMode, Flag = "AimMode", Callback = function(value)
+    SilentAimSettings.AimMode = value
+end})
+Options.AimMode = bind_control(Options, "AimMode", aim_mode, SilentAimSettings.AimMode)
+
 local LegitTab = Window:AddTab("Legit", Library.Icons.mouse)
 local Legit = add_subtab(LegitTab, "Aimbot")
 local LegitAim = Legit:AddGroup("Legit Aimbot", Library.Icons.crosshairs)
 local legit_enabled = LegitAim:AddCheckbox({Name = "Legit Enabled", Default = SilentAimSettings.LegitEnabled, Flag = "LegitEnabled", Callback = function(value)
     SilentAimSettings.LegitEnabled = value
-    if value then SilentAimSettings.AimMode = "Legit" end
 end})
 Toggles.LegitEnabled = bind_control(Toggles, "LegitEnabled", legit_enabled, SilentAimSettings.LegitEnabled)
 LegitAim:AddKeybind({Name = "Legit key", Default = Enum.KeyCode.LeftControl, Flag = "LegitEnabledKey", Callback = function()
@@ -602,7 +613,6 @@ local Rage = add_subtab(RageTab, "Aimbot")
 local RageAim = Rage:AddGroup("Ragebot", Library.Icons.crosshairs)
 local rage_enabled = RageAim:AddCheckbox({Name = "Rage Enabled", Default = SilentAimSettings.RageEnabled, Flag = "RageEnabled", Callback = function(value)
     SilentAimSettings.RageEnabled = value
-    if value then SilentAimSettings.AimMode = "Rage" end
 end})
 Toggles.RageEnabled = bind_control(Toggles, "RageEnabled", rage_enabled, SilentAimSettings.RageEnabled)
 RageAim:AddKeybind({Name = "Rage key", Default = Enum.KeyCode.LeftAlt, Flag = "RageEnabledKey", Callback = function()
@@ -735,6 +745,7 @@ ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
     local file_name = Options.LoadConfigurationDropdown.Value
     if file_name and table.find(GetFiles(), file_name) then
         LoadFile(file_name)
+        if Toggles.aim_Enabled then Toggles.aim_Enabled:SetValue(SilentAimSettings.Enabled) end
         if Options.AimMode then Options.AimMode:SetValue(SilentAimSettings.AimMode) end
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
@@ -767,7 +778,7 @@ end})
 
 -- EQR feature core: load only the feature implementations via readfile and omit legacy UI.
 local function load_eqr_core()
-    local source = readfile("eqr.luau")
+    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/blob/main/eqr.luau")
     local core_start = source:find("NO FAIL LOCKPICK", 1, true)
     local ui_start = source:find("5. Funkcja tworzenia", 1, true)
     assert(core_start and ui_start and ui_start > core_start, "EQR feature core markers were not found")
@@ -834,12 +845,7 @@ else
     local movement_group = EQRMovement:AddGroup("Movement", Library.Icons.ghost)
     eqr_toggle(movement_group, "Noclip", "Noclip_Enable", "Noclip_Disable", "Disables local character collision with nearby world geometry.")
     eqr_toggle(movement_group, "Infinite Stamina", "InfiniteStamina_Enable", "InfiniteStamina_Disable", "Keeps stamina from depleting while it is used.")
-    eqr_toggle(movement_group, "Invisibility", "Invis_Enable", "Invis_Disable", "Makes the local character invisible to other players.")
-    local anti_fling = movement_group:AddCheckbox({Name = "Anti Fling", Description = "Damps extreme local character velocity.", Default = false, Flag = "eqr_anti_fling", Callback = function(value)
-        if value then anti_fling_enable() else anti_fling_disable() end
-    end})
-    movement_group:AddKeybind({Name = "Anti Fling key", Flag = "eqr_anti_fling_key", Callback = function() anti_fling:Set(not anti_fling:Get()) end})
-
+    
     local visuals_group = EQRVisuals:AddGroup("Camera", Library.Icons.pallet)
     local eqr_fov = visuals_group:AddCheckbox({Name = "FOV", Description = "Overrides the client camera field of view.", Default = SilentAimSettings.FovEnabled, Flag = "eqr_fov_enabled", Callback = function(value)
         SilentAimSettings.FovEnabled = value
@@ -861,8 +867,7 @@ else
 end
 
 local function load_universal_esp_core()
-    local path = "universal.luau"
-    local source = readfile(path)
+    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/universal.luau")
     local body = source
     body = body:gsub("local Settings = (%b{})", "local Settings = %1; _G.UniversalESP_Settings = Settings", 1)
     local chunk, compile_error = loadstring(body)
@@ -873,8 +878,7 @@ local function load_universal_esp_core()
 end
 
 local function load_autoerad_core()
-    local path = "autoerad.luau"
-    local source = readfile(path)
+    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/autoerad.luau")
     local ui_start = source:find("-- DRAGGABLE UI", 1, true)
     assert(ui_start, "Auto Eradicator UI marker was not found")
     local body = source:sub(1, ui_start - 1)
@@ -886,30 +890,8 @@ local function load_autoerad_core()
     return chunk()
 end
 
-local universal_loaded, universal_error = false, "external ESP disabled; using integrated renderer"
+local universal_loaded, universal_error = pcall(load_universal_esp_core)
 local autoerad_loaded, autoerad_error = pcall(load_autoerad_core)
-
-anti_fling_enabled = false
-anti_fling_connection = nil
-function anti_fling_enable()
-    if anti_fling_enabled then return end
-    anti_fling_enabled = true
-    anti_fling_connection = RunService.Heartbeat:Connect(function()
-        local character = LocalPlayer.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        if root and root.AssemblyLinearVelocity.Magnitude > 120 then
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
-    end)
-end
-function anti_fling_disable()
-    anti_fling_enabled = false
-    if anti_fling_connection then
-        anti_fling_connection:Disconnect()
-        anti_fling_connection = nil
-    end
-end
 
 local ExternalTab = Window:AddTab("Extras", Library.Icons.user)
 local AutoEradSubtab = ExternalTab:AddSubtab("Auto Erad")
@@ -972,162 +954,7 @@ local function add_bound_checkbox(group, name, flag, initial, callback)
     return control
 end
 
-local own_esp = {
-    Enabled = false,
-    Box = true,
-    Name = true,
-    Health = true,
-    Distance = true,
-    Tracer = false,
-    Chams = false,
-    TeamCheck = false,
-    VisibleCheck = false,
-    MaxDistance = 1000,
-    Color = Color3.fromRGB(0, 220, 170),
-    HealthLow = Color3.fromRGB(255, 70, 70),
-    HealthHigh = Color3.fromRGB(70, 255, 120),
-}
-local own_esp_cache = {}
-local own_esp_connection
-
-local function own_esp_hide(entry)
-    for _, object in pairs(entry.objects) do object.Visible = false end
-    if entry.highlight then entry.highlight.Enabled = false end
-end
-
-local function own_esp_remove(player)
-    local entry = own_esp_cache[player]
-    if not entry then return end
-    for _, object in pairs(entry.objects) do pcall(function() object:Remove() end) end
-    if entry.highlight then entry.highlight:Destroy() end
-    own_esp_cache[player] = nil
-end
-
-local function own_esp_entry(player)
-    local entry = own_esp_cache[player]
-    if entry and entry.character == player.Character then return entry end
-    own_esp_remove(player)
-    if not Drawing or not Drawing.new then return nil end
-    local objects = {
-        box = Drawing.new("Square"),
-        health = Drawing.new("Line"),
-        name = Drawing.new("Text"),
-        distance = Drawing.new("Text"),
-        tracer = Drawing.new("Line"),
-    }
-    objects.box.Filled = false
-    objects.box.Thickness = 1
-    objects.health.Thickness = 2
-    objects.tracer.Thickness = 1
-    for _, text in ipairs({objects.name, objects.distance}) do
-        text.Center = true
-        text.Outline = true
-        text.Size = 13
-    end
-    entry = {player = player, character = player.Character, objects = objects, highlight = nil}
-    own_esp_cache[player] = entry
-    return entry
-end
-
-local function own_esp_update(player)
-    if player == LocalPlayer then return end
-    local entry = own_esp_entry(player)
-    if not entry then return end
-    local character = player.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local head = character and character:FindFirstChild("Head")
-    local camera = workspace.CurrentCamera
-    if not own_esp.Enabled or not camera or not humanoid or not root or not head or humanoid.Health <= 0 then
-        own_esp_hide(entry)
-        return
-    end
-    if own_esp.TeamCheck and player.Team and player.Team == LocalPlayer.Team then
-        own_esp_hide(entry)
-        return
-    end
-    local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    local distance = localRoot and (localRoot.Position - root.Position).Magnitude or 0
-    if distance > own_esp.MaxDistance then own_esp_hide(entry); return end
-    if own_esp.VisibleCheck then
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {LocalPlayer.Character, character}
-        if workspace:Raycast(camera.CFrame.Position, root.Position - camera.CFrame.Position, params) then
-            own_esp_hide(entry)
-            return
-        end
-    end
-    local top, topOnScreen = camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.6, 0))
-    local bottom, bottomOnScreen = camera:WorldToViewportPoint(root.Position - Vector3.new(0, 3, 0))
-    if not topOnScreen and not bottomOnScreen then own_esp_hide(entry); return end
-    local height = math.max(12, math.abs(bottom.Y - top.Y))
-    local width = math.max(8, height * 0.42)
-    local center = Vector2.new((top.X + bottom.X) / 2, (top.Y + bottom.Y) / 2)
-    local box = entry.objects.box
-    box.Position = Vector2.new(center.X - width / 2, center.Y - height / 2)
-    box.Size = Vector2.new(width, height)
-    box.Color = own_esp.Color
-    box.Visible = own_esp.Box
-    local name = entry.objects.name
-    name.Text = player.DisplayName ~= "" and player.DisplayName or player.Name
-    name.Position = Vector2.new(center.X, center.Y - height / 2 - 15)
-    name.Color = own_esp.Color
-    name.Visible = own_esp.Name
-    local distanceText = entry.objects.distance
-    distanceText.Text = string.format("%.0f", distance)
-    distanceText.Position = Vector2.new(center.X, center.Y + height / 2 + 2)
-    distanceText.Color = Color3.fromRGB(210, 210, 210)
-    distanceText.Visible = own_esp.Distance
-    local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
-    local health = entry.objects.health
-    health.From = Vector2.new(box.Position.X - 5, box.Position.Y + height)
-    health.To = Vector2.new(box.Position.X - 5, box.Position.Y + height * (1 - ratio))
-    health.Color = own_esp.HealthLow:Lerp(own_esp.HealthHigh, ratio)
-    health.Visible = own_esp.Health
-    local tracer = entry.objects.tracer
-    tracer.From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
-    tracer.To = Vector2.new(center.X, center.Y + height / 2)
-    tracer.Color = own_esp.Color
-    tracer.Visible = own_esp.Tracer
-    if own_esp.Chams then
-        if not entry.highlight then
-            entry.highlight = Instance.new("Highlight")
-            entry.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            entry.highlight.Parent = character
-        end
-        entry.highlight.Adornee = character
-        entry.highlight.FillColor = own_esp.Color
-        entry.highlight.OutlineColor = own_esp.Color
-        entry.highlight.FillTransparency = 0.82
-        entry.highlight.OutlineTransparency = 0.15
-        entry.highlight.Enabled = true
-    elseif entry.highlight then
-        entry.highlight.Enabled = false
-    end
-end
-
-own_esp_connection = RunService.RenderStepped:Connect(function()
-    for _, player in ipairs(Players:GetPlayers()) do own_esp_update(player) end
-end)
-Players.PlayerRemoving:Connect(own_esp_remove)
-
-do
-    local esp_group = ESPSubtab:AddGroup("ESP", Library.Icons.user)
-    add_bound_checkbox(esp_group, "Enable ESP", "own_esp_enabled", own_esp.Enabled, function(v) own_esp.Enabled = v end)
-    add_bound_checkbox(esp_group, "Box", "own_esp_box", own_esp.Box, function(v) own_esp.Box = v end)
-    add_bound_checkbox(esp_group, "Name", "own_esp_name", own_esp.Name, function(v) own_esp.Name = v end)
-    add_bound_checkbox(esp_group, "Health", "own_esp_health", own_esp.Health, function(v) own_esp.Health = v end)
-    add_bound_checkbox(esp_group, "Distance", "own_esp_distance", own_esp.Distance, function(v) own_esp.Distance = v end)
-    add_bound_checkbox(esp_group, "Tracers", "own_esp_tracers", own_esp.Tracer, function(v) own_esp.Tracer = v end)
-    add_bound_checkbox(esp_group, "Chams", "own_esp_chams", own_esp.Chams, function(v) own_esp.Chams = v end)
-    add_bound_checkbox(esp_group, "Team Check", "own_esp_team_check", own_esp.TeamCheck, function(v) own_esp.TeamCheck = v end)
-    add_bound_checkbox(esp_group, "Visible Check", "own_esp_visible_check", own_esp.VisibleCheck, function(v) own_esp.VisibleCheck = v end)
-    esp_group:AddSlider({Name = "Max Distance", Min = 50, Max = 5000, Default = own_esp.MaxDistance, Rounding = 0, Flag = "own_esp_distance_limit", Callback = function(v) own_esp.MaxDistance = v end})
-    esp_group:AddColorPicker({Name = "Accent Color", Default = own_esp.Color, Flag = "own_esp_color", Callback = function(v) own_esp.Color = v end})
-end
-
-if false then
+if universal_loaded then
     local esp = get_runtime_value("UniversalESP_Settings")
     if esp then
         local esp_group = ESPSubtab:AddGroup("Universal ESP", Library.Icons.user)
@@ -1166,7 +993,7 @@ if false then
     else
         ESPSubtab:AddGroup("Status"):AddLabel("Universal ESP settings unavailable")
     end
-elseif universal_loaded then
+else
     ESPSubtab:AddGroup("Load error"):AddLabel(tostring(universal_error):sub(1, 180))
 end
 
@@ -1194,7 +1021,7 @@ resume(create(function()
             restoreFov()
         end
         applyWorldVisuals()
-        if is_aim_active()
+        if Toggles.aim_Enabled.Value
             and SilentAimSettings.AimMode == "Legit"
             and SilentAimSettings.LegitEnabled
             and Toggles.TriggerBotEnabled
@@ -1249,7 +1076,7 @@ resume(create(function()
             restoreLookCollide()
         end
 
-        if is_aim_active()
+        if Toggles.aim_Enabled.Value
             and SilentAimSettings.AimMode == "Rage"
         then
             if SilentAimSettings.RageEnabled and SilentAimSettings.RageOffsetEnabled then
@@ -1262,7 +1089,7 @@ resume(create(function()
             restorePlayerOffsets()
         end
 
-        if is_aim_active() and SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled then
+        if Toggles.aim_Enabled.Value and SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled then
             local Activation = SilentAimSettings.LegitActivation
             local Activated = Activation == "Always"
                 or (Activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
@@ -1282,7 +1109,7 @@ resume(create(function()
             end
         end
 
-        if Toggles.MousePosition.Value and is_aim_active() then
+        if Toggles.MousePosition.Value and Toggles.aim_Enabled.Value then
             if getClosestPlayer() then 
                 local Root = getClosestPlayer().Parent.PrimaryPart or getClosestPlayer()
                 local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position);
@@ -1311,7 +1138,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Arguments = {...}
     local self = Arguments[1]
     local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local RageActive = is_aim_active()
+    local RageActive = Toggles.aim_Enabled.Value
         and SilentAimSettings.AimMode == "Rage"
         and SilentAimSettings.RageEnabled
     if RageActive and self == workspace and not checkcaller() and chance == true then
@@ -1375,7 +1202,7 @@ local oldIndex = nil
 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
     if self == Mouse
         and not checkcaller()
-        and is_aim_active()
+        and Toggles.aim_Enabled.Value
         and SilentAimSettings.AimMode == "Rage"
         and SilentAimSettings.RageEnabled
         and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
