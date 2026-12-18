@@ -39,6 +39,11 @@ local SilentAimSettings = {
     TriggerFreezeEnabled = false,
     TriggerFreezeFrames = 1,
     TriggerMaxDistance = 2000,
+    TriggerFOV = 35,
+    TriggerTargetPart = "Head",
+    TriggerVisibleCheck = true,
+    HitSoundEnabled = true,
+    HitSoundVolume = 0.65,
     FovEnabled = false,
     FovValue = 90,
     FullBrightEnabled = false,
@@ -108,6 +113,50 @@ local function http_get(url)
         assert(response.StatusCode >= 200 and response.StatusCode < 400,
             "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
     end
+    return response.Body
+end
+
+local function url_encode(value)
+    return tostring(value):gsub("([^%w%-_%.~])", function(character)
+        return string.format("%%%02X", string.byte(character))
+    end)
+end
+
+local function http_post_form(url, fields)
+    local request_fn = request or http_request
+    if not request_fn and syn then request_fn = syn.request end
+    if not request_fn and fluxus then request_fn = fluxus.request end
+    assert(type(request_fn) == "function", "No executor HTTP request function available")
+    local body = {}
+    for key, value in pairs(fields) do
+        table.insert(body, url_encode(key) .. "=" .. url_encode(value))
+    end
+    local response = request_fn({
+        Url = url,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/x-www-form-urlencoded" },
+        Body = table.concat(body, "&")
+    })
+    assert(response and response.Body, "HTTP POST returned no body: " .. tostring(url))
+    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
+        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
+    return response.Body
+end
+
+local function http_post_json(url, payload)
+    local request_fn = request or http_request
+    if not request_fn and syn then request_fn = syn.request end
+    if not request_fn and fluxus then request_fn = fluxus.request end
+    assert(type(request_fn) == "function", "No executor HTTP request function available")
+    local response = request_fn({
+        Url = url,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode(payload)
+    })
+    assert(response and response.Body, "HTTP JSON POST returned no body: " .. tostring(url))
+    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
+        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
     return response.Body
 end
 
@@ -198,45 +247,63 @@ end
 end
 
 -- functions
-local function GetFiles() -- credits to the linoria lib for this function, listfiles returns the files full path and its annoying
-	local Files = listfiles(string.format("%s/%s", MainFileName, tostring(game.PlaceId)))
-	local out = {}
-	for i = 1, #Files do
-		local file = Files[i]
-		if file:sub(-4) == '.lua' then
-			-- i hate this but it has to be done ...
+local ConfigVersion = 2
+local ConfigDirectory = string.format("%s/%s", MainFileName, tostring(game.PlaceId))
+local RemoteIndexFile = ConfigDirectory .. "/remote_config_links.json"
 
-			local pos = file:find('.lua', 1, true)
-			local start = pos
-
-			local char = file:sub(pos, pos)
-			while char ~= '/' and char ~= '\\' and char ~= '' do
-				pos = pos - 1
-				char = file:sub(pos, pos)
-			end
-
-			if char == '/' or char == '\\' then
-				table.insert(out, file:sub(pos + 1, start - 1))
-			end
-		end
-	end
-	
-	return out
+local function read_remote_index()
+    if not isfile(RemoteIndexFile) then return {} end
+    local ok, index = pcall(function() return HttpService:JSONDecode(readfile(RemoteIndexFile)) end)
+    return ok and type(index) == "table" and index or {}
 end
 
-local function UpdateFile(FileName)
-    assert(type(FileName) == "string" and FileName ~= "", "configuration name is required")
-    assert(not FileName:find("[\\/]"), "invalid configuration name")
-    writefile(string.format("%s/%s/%s.lua", MainFileName, tostring(game.PlaceId), FileName), HttpService:JSONEncode(SilentAimSettings))
+local function write_remote_index(index)
+    writefile(RemoteIndexFile, HttpService:JSONEncode(index))
 end
 
-local function LoadFile(FileName)
-    assert(type(FileName) == "string" and FileName ~= "", "configuration name is required")
-    
-    local File = string.format("%s/%s/%s.lua", MainFileName, tostring(game.PlaceId), FileName)
-    local ConfigData = HttpService:JSONDecode(readfile(File))
-    for Index, Value in next, ConfigData do
-        SilentAimSettings[Index] = Value
+local function GetFiles()
+    local out = {}
+    for name in pairs(read_remote_index()) do table.insert(out, name) end
+    table.sort(out)
+    return out
+end
+
+local function UpdateFile(file_name)
+    assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
+    assert(not file_name:find("[\\/]"), "invalid configuration name")
+    assert(not file_name:find("%.%.", 1, true), "invalid configuration name")
+    local payload = HttpService:JSONEncode({Version = ConfigVersion, PlaceId = tostring(game.PlaceId), Settings = SilentAimSettings})
+    local response = HttpService:JSONDecode(http_post_json("https://paste.myst.rs/api/v3/pastes", {
+        title = file_name,
+        expiresIn = "never",
+        anonymous = true,
+        private = false,
+        pasties = {{title = file_name, content = payload, language = "json"}}
+    })
+    assert(type(response) == "table" and type(response.id) == "string", "Remote paste service rejected the request")
+    local url = "https://paste.myst.rs/" .. response.id
+    local index = read_remote_index()
+    index[file_name] = {url = url, id = response.id, updated = os.time()}
+    write_remote_index(index)
+    return url
+end
+
+local function LoadFile(file_name_or_url)
+    local index = read_remote_index()
+    local url = file_name_or_url:match("^https?://") and file_name_or_url or (index[file_name_or_url] and index[file_name_or_url].url)
+    assert(type(url) == "string" and url ~= "", "configuration link is missing")
+    local id = url:match("paste%.myst%.rs/([^/?#]+)") or url
+    assert(id and id ~= "", "invalid remote configuration URL")
+    local remote = HttpService:JSONDecode(http_get("https://paste.myst.rs/api/v3/pastes/" .. id))
+    assert(type(remote) == "table" and type(remote.pasties) == "table" and remote.pasties[1], "remote configuration content is missing")
+    local decoded = HttpService:JSONDecode(remote.pasties[1].content)
+    assert(type(decoded) == "table", "configuration root must be a table")
+    local incoming = decoded.Settings or decoded
+    assert(type(incoming) == "table", "configuration settings are missing")
+    for key, value in pairs(incoming) do
+        if SilentAimSettings[key] ~= nil and type(value) == type(SilentAimSettings[key]) then
+            SilentAimSettings[key] = value
+        end
     end
 end
 
@@ -275,6 +342,9 @@ end
 
 local TriggerRandom = Random.new(SilentAimSettings.TriggerBotSeed)
 local LastTriggerTime = 0
+local LastTriggeredPlayer
+local LastTriggeredAt = 0
+local HitSound
 local LookCollideSaved = {}
 local PlayerOffsetPrevious = {}
 local restoreLookCollide
@@ -397,19 +467,17 @@ local function getPlayerForInstance(instance)
 end
 
 local function pressMouseOne()
-    local x, y = getMousePosition().X, getMousePosition().Y
-    local virtualInputOk, virtualInput = pcall(function()
-        return game:GetService("VirtualInputManager")
-    end)
-    if virtualInputOk and virtualInput and virtualInput.SendMouseButtonEvent then
-        virtualInput:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        virtualInput:SendMouseButtonEvent(x, y, 0, false, game, 0)
-        return
+    if iswindowactive and not iswindowactive() then return false end
+    if mouse1click then
+        mouse1click()
+        return true
     end
     if mouse1press and mouse1release then
         mouse1press()
         mouse1release()
+        return true
     end
+    return false
 end
 
 local function freezeTargetOneFrame(root)
@@ -518,7 +586,7 @@ local function IsPlayerVisible(Player)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
     
-    if not (PlayerCharacter or LocalPlayerCharacter) then return end 
+    if not (PlayerCharacter and LocalPlayerCharacter) then return false end 
     
     local TargetPartName = SilentAimSettings.AimMode == "Rage"
         and SilentAimSettings.RageTargetPart
@@ -567,6 +635,35 @@ local function getClosestPlayer()
     return Closest
 end
 
+local function getTriggerTarget()
+    local mouse_position = getMousePosition()
+    local closest_player, closest_part, closest_distance
+    local target_name = SilentAimSettings.TriggerTargetPart or "Head"
+    for _, player in ipairs(GetPlayers(Players)) do
+        if player ~= LocalPlayer and (not SilentAimSettings.LegitTeamCheck or player.Team ~= LocalPlayer.Team) then
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local part = character and (character:FindFirstChild(target_name) or root)
+            if humanoid and humanoid.Health > 0 and root and part then
+                local screen, on_screen = Camera:WorldToViewportPoint(part.Position)
+                local screen_position = Vector2.new(screen.X, screen.Y)
+                local distance = (screen_position - mouse_position).Magnitude
+                local world_distance = (Camera.CFrame.Position - root.Position).Magnitude
+                local visible = not SilentAimSettings.TriggerVisibleCheck or IsPlayerVisible(player)
+                if on_screen and screen.Z > 0 and visible
+                    and distance <= (SilentAimSettings.TriggerFOV or 35)
+                    and world_distance <= (SilentAimSettings.TriggerMaxDistance or 2000)
+                    and (not closest_distance or distance < closest_distance)
+                then
+                    closest_player, closest_part, closest_distance = player, part, distance
+                end
+            end
+        end
+    end
+    return closest_player, closest_part
+end
+
 -- ui creating & handling
 local path = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
 local ui_source = path
@@ -575,7 +672,7 @@ if demo_start then
     ui_source = ui_source:sub(1, demo_start - 1) .. "\nreturn Library"
 end
 local Library = loadstring(ui_source)()
-local Window = Library:CreateWindow({Title = "daux.cc @hijohnruben", User = LocalPlayer.Name, Till = "Local"})
+local Window = Library:CreateWindow({Title = "Neverlose", User = LocalPlayer.Name, Till = "Local"})
 
 local function bind_control(bucket, name, control, default)
     local state = default
@@ -683,10 +780,29 @@ local trigger_distance = LegitTrigger:AddSlider({Name = "Trigger Max Distance", 
     SilentAimSettings.TriggerMaxDistance = value
 end})
 Options.TriggerMaxDistance = bind_control(Options, "TriggerMaxDistance", trigger_distance, SilentAimSettings.TriggerMaxDistance)
+local trigger_fov = LegitTrigger:AddSlider({Name = "Trigger FOV", Description = "Screen-space radius used to select a trigger target.", Min = 5, Max = 250, Default = SilentAimSettings.TriggerFOV, Rounding = 0, Flag = "TriggerFOV", Callback = function(value)
+    SilentAimSettings.TriggerFOV = value
+end})
+Options.TriggerFOV = bind_control(Options, "TriggerFOV", trigger_fov, SilentAimSettings.TriggerFOV)
+LegitTrigger:AddDropdown({Name = "Trigger Target Part", Items = {"Head", "HumanoidRootPart"}, Default = SilentAimSettings.TriggerTargetPart, Flag = "TriggerTargetPart", Callback = function(value)
+    SilentAimSettings.TriggerTargetPart = value
+end})
+local trigger_visible = LegitTrigger:AddCheckbox({Name = "Trigger Visible Check", Default = SilentAimSettings.TriggerVisibleCheck, Flag = "TriggerVisibleCheck", Callback = function(value)
+    SilentAimSettings.TriggerVisibleCheck = value
+end})
+Toggles.TriggerVisibleCheck = bind_control(Toggles, "TriggerVisibleCheck", trigger_visible, SilentAimSettings.TriggerVisibleCheck)
 local trigger_freeze = LegitTrigger:AddCheckbox({Name = "Freeze Target 1 Frame", Default = SilentAimSettings.TriggerFreezeEnabled, Flag = "TriggerFreezeEnabled", Callback = function(value)
     SilentAimSettings.TriggerFreezeEnabled = value
 end})
 Toggles.TriggerFreezeEnabled = bind_control(Toggles, "TriggerFreezeEnabled", trigger_freeze, SilentAimSettings.TriggerFreezeEnabled)
+local hitsound_toggle = LegitTrigger:AddCheckbox({Name = "Hit Sound", Default = SilentAimSettings.HitSoundEnabled, Flag = "HitSoundEnabled", Callback = function(value)
+    SilentAimSettings.HitSoundEnabled = value
+end})
+Toggles.HitSoundEnabled = bind_control(Toggles, "HitSoundEnabled", hitsound_toggle, SilentAimSettings.HitSoundEnabled)
+local hitsound_volume = LegitTrigger:AddSlider({Name = "Hit Sound Volume", Min = 0, Max = 1, Default = SilentAimSettings.HitSoundVolume, Decimals = 2, Flag = "HitSoundVolume", Callback = function(value)
+    SilentAimSettings.HitSoundVolume = value
+end})
+Options.HitSoundVolume = bind_control(Options, "HitSoundVolume", hitsound_volume, SilentAimSettings.HitSoundVolume)
 
 local RageTab = Window:AddTab("Rage", Library.Icons.dagger)
 local Rage = add_subtab(RageTab, "Aimbot")
@@ -816,16 +932,33 @@ local ConfigSub = add_subtab(Config, "Files")
 local ConfigGroup = ConfigSub:AddGroup("Configuration")
 local config_input = ConfigGroup:AddTextbox({Name = "File name", Placeholder = "File name here", Flag = "CreateConfigTextBox", Callback = function(value) FileToSave = value end})
 Options.CreateConfigTextBox = bind_control(Options, "CreateConfigTextBox", config_input, "")
-ConfigGroup:AddButton({Name = "Create Configuration File", Callback = function() if FileToSave ~= "" then UpdateFile(FileToSave) end end})
+ConfigGroup:AddButton({Name = "Create Remote Configuration", Callback = function()
+    if FileToSave ~= "" then
+        local ok, err = pcall(UpdateFile, FileToSave)
+        if not ok then warn("[Config] save failed: " .. tostring(err)) end
+    end
+end})
 local save_dropdown = ConfigGroup:AddDropdown({Name = "Save configuration", Items = GetFiles(), Flag = "SaveConfigurationDropdown", Callback = function(value) Options.SaveConfigurationDropdown.Value = value end})
 Options.SaveConfigurationDropdown = bind_control(Options, "SaveConfigurationDropdown", save_dropdown, nil)
-ConfigGroup:AddButton({Name = "Save Configuration", Callback = function() if Options.SaveConfigurationDropdown.Value then UpdateFile(Options.SaveConfigurationDropdown.Value) end end})
+ConfigGroup:AddButton({Name = "Save Selected Remote", Callback = function()
+    local name = Options.SaveConfigurationDropdown.Value
+    if name then
+        local ok, err = pcall(UpdateFile, name)
+        if not ok then warn("[Config] save failed: " .. tostring(err)) end
+    end
+end})
 local load_dropdown = ConfigGroup:AddDropdown({Name = "Load configuration", Items = GetFiles(), Flag = "LoadConfigurationDropdown", Callback = function(value) Options.LoadConfigurationDropdown.Value = value end})
 Options.LoadConfigurationDropdown = bind_control(Options, "LoadConfigurationDropdown", load_dropdown, nil)
-ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
+ConfigGroup:AddButton({Name = "Refresh Remote Links", Callback = function()
+    local files = GetFiles()
+    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
+    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
+end})
+ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
     local file_name = Options.LoadConfigurationDropdown.Value
     if file_name and table.find(GetFiles(), file_name) then
-        LoadFile(file_name)
+        local ok, err = pcall(LoadFile, file_name)
+        if not ok then warn("[Config] load failed: " .. tostring(err)); return end
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
@@ -850,6 +983,10 @@ ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
         if Options.TriggerBotHitChance then Options.TriggerBotHitChance:SetValue(SilentAimSettings.TriggerBotHitChance) end
         if Options.TriggerBotSeed then Options.TriggerBotSeed:SetValue(SilentAimSettings.TriggerBotSeed) end
         if Options.TriggerMaxDistance then Options.TriggerMaxDistance:SetValue(SilentAimSettings.TriggerMaxDistance) end
+        if Options.TriggerFOV then Options.TriggerFOV:SetValue(SilentAimSettings.TriggerFOV) end
+        if Options.HitSoundVolume then Options.HitSoundVolume:SetValue(SilentAimSettings.HitSoundVolume) end
+        if Toggles.TriggerVisibleCheck then Toggles.TriggerVisibleCheck:SetValue(SilentAimSettings.TriggerVisibleCheck) end
+        if Toggles.HitSoundEnabled then Toggles.HitSoundEnabled:SetValue(SilentAimSettings.HitSoundEnabled) end
         if Options.LookCollideDistance then Options.LookCollideDistance:SetValue(SilentAimSettings.LookCollideDistance) end
         if Options.RageOffsetMode then Options.RageOffsetMode:SetValue(SilentAimSettings.RageOffsetMode) end
         if Options.RageOffsetX then Options.RageOffsetX:SetValue(SilentAimSettings.RageOffsetX) end
@@ -861,6 +998,28 @@ ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
         Toggles.MousePosition:SetValue(SilentAimSettings.ShowSilentAimTarget)
         Toggles.Prediction:SetValue(SilentAimSettings.MouseHitPrediction)
         Options.Amount:SetValue(SilentAimSettings.MouseHitPredictionAmount)
+    end
+end})
+
+local ConfigBrowser = add_subtab(Config, "Browser")
+local BrowserGroup = ConfigBrowser:AddGroup("Remote Config Browser", Library.Icons.user)
+BrowserGroup:AddLabel("The workspace stores links only; configuration bodies remain remote.")
+local BrowserUrl = ""
+local browser_url = BrowserGroup:AddTextbox({Name = "Remote URL", Placeholder = "https://paste.myst.rs/...", Flag = "RemoteConfigUrl", Callback = function(value) BrowserUrl = value end})
+Options.RemoteConfigUrl = bind_control(Options, "RemoteConfigUrl", browser_url, "")
+local browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Links", Items = GetFiles(), Flag = "RemoteSavedLink", Callback = function(value) Options.RemoteSavedLink.Value = value end})
+Options.RemoteSavedLink = bind_control(Options, "RemoteSavedLink", browser_dropdown, nil)
+BrowserGroup:AddButton({Name = "Refresh Saved Links", Callback = function()
+    local files = GetFiles()
+    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
+    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
+    if browser_dropdown.SetValues then browser_dropdown:SetValues(files) end
+end})
+BrowserGroup:AddButton({Name = "Load URL / Selected Link", Callback = function()
+    local target = BrowserUrl ~= "" and BrowserUrl or Options.RemoteSavedLink.Value
+    if target then
+        local ok, err = pcall(LoadFile, target)
+        if not ok then warn("[Config Browser] load failed: " .. tostring(err)) end
     end
 end})
 
@@ -901,6 +1060,35 @@ end
 local EQRTab = Window:AddTab("EQR", Library.Icons.hammer)
 local IntegratedVisualsTab
 local eqr_loaded, eqr_error = pcall(load_eqr_core)
+local feature_environment = (getgenv and getgenv()) or _G
+if type(feature_environment.Invis_Enable) ~= "function" or type(feature_environment.Invis_Disable) ~= "function" then
+    local invisibility_state = {}
+    local function fallback_invis_enable()
+        local character = LocalPlayer.Character
+        if not character then return end
+        table.clear(invisibility_state)
+        for _, object in ipairs(character:GetDescendants()) do
+            if object:IsA("BasePart") then
+                invisibility_state[object] = object.LocalTransparencyModifier
+                object.LocalTransparencyModifier = 1
+            elseif object:IsA("Decal") or object:IsA("Texture") then
+                invisibility_state[object] = object.Transparency
+                object.Transparency = 1
+            end
+        end
+    end
+    local function fallback_invis_disable()
+        for object, transparency in pairs(invisibility_state) do
+            if object and object.Parent then
+                if object:IsA("BasePart") then object.LocalTransparencyModifier = transparency
+                elseif object:IsA("Decal") or object:IsA("Texture") then object.Transparency = transparency end
+            end
+        end
+        table.clear(invisibility_state)
+    end
+    feature_environment.Invis_Enable = feature_environment.Invis_Enable or fallback_invis_enable
+    feature_environment.Invis_Disable = feature_environment.Invis_Disable or fallback_invis_disable
+end
 if not eqr_loaded then
     warn("[EQR] feature core failed to load: " .. tostring(eqr_error))
     local EQRStatus = EQRTab:AddSubtab("Status")
@@ -933,6 +1121,7 @@ else
     local movement_group = EQRMovement:AddGroup("Movement", Library.Icons.ghost)
     eqr_toggle(movement_group, "Noclip", "Noclip_Enable", "Noclip_Disable", "Disables local character collision with nearby world geometry.")
     eqr_toggle(movement_group, "Infinite Stamina", "InfiniteStamina_Enable", "InfiniteStamina_Disable", "Keeps stamina from depleting while it is used.")
+    eqr_toggle(movement_group, "Invisibility", "Invis_Enable", "Invis_Disable", "Hides the local character on the client while enabled.")
     
     local visuals_group = EQRVisuals:AddGroup("Camera", Library.Icons.pallet)
     local eqr_fov = visuals_group:AddCheckbox({Name = "FOV", Description = "Overrides the client camera field of view.", Default = SilentAimSettings.FovEnabled, Flag = "eqr_fov_enabled", Callback = function(value)
@@ -954,17 +1143,6 @@ else
 
 end
 
-local function load_universal_esp_core()
-    local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/universal.luau")
-    local body = source
-    body = body:gsub("local Settings = (%b{})", "local Settings = %1; _G.UniversalESP_Settings = Settings", 1)
-    local chunk, compile_error = loadstring(body)
-    assert(chunk, "Universal ESP compile error: " .. tostring(compile_error))
-    local runtime_environment = (getgenv and getgenv()) or _G
-    if setfenv then setfenv(chunk, runtime_environment) end
-    return chunk()
-end
-
 local function load_autoerad_core()
     local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/autoerad.luau")
     local ui_start = source:find("-- DRAGGABLE UI", 1, true)
@@ -978,12 +1156,11 @@ local function load_autoerad_core()
     return chunk()
 end
 
-local universal_loaded, universal_error = pcall(load_universal_esp_core)
 local autoerad_loaded, autoerad_error = pcall(load_autoerad_core)
 
 local ExternalTab = Window:AddTab("Extras", Library.Icons.user)
 local AutoEradSubtab = ExternalTab:AddSubtab("Auto Erad")
-local ESPSubtab = IntegratedVisualsTab or ExternalTab:AddSubtab("ESP")
+local ESPSubtab = VisualsTab:AddSubtab("ESP")
 local WorldTab = Window:AddTab("World", Library.Icons.pallet)
 local WorldGeneral = WorldTab:AddSubtab("Visuals")
 local WorldLightingGroup = WorldGeneral:AddGroup("Lighting", Library.Icons.pallet)
@@ -1083,48 +1260,398 @@ local function add_bound_checkbox(group, name, flag, initial, callback)
     return control
 end
 
-if universal_loaded then
-    local esp = get_runtime_value("UniversalESP_Settings")
-    if esp then
-        local esp_group = ESPSubtab:AddGroup("Universal ESP", Library.Icons.user)
-        local esp_toggle = function(name, flag, initial, description, callback)
-            local control = esp_group:AddCheckbox({Name = name, Description = description, Flag = flag, Default = initial, Callback = callback})
-            esp_group:AddKeybind({Name = name .. " key", Description = "Toggle " .. name .. " with this key.", Flag = flag .. "_key", Callback = function()
-                control:Set(not control:Get())
-            end})
-            return control
-        end
+local esp = {
+    Enabled = false,
+    Box = true,
+    CornerBox = false,
+    Name = true,
+    TeamText = false,
+    Weapon = false,
+    Health = true,
+    HealthText = false,
+    Distance = true,
+    Tracer = false,
+    Skeleton = false,
+    OffscreenArrows = false,
+    Chams = false,
+    TeamCheck = false,
+    VisibleCheck = false,
+    MaxDistance = 1000,
+    TextSize = 13,
+    BoxColor = Color3.fromRGB(0, 220, 170),
+    NameColor = Color3.fromRGB(255, 255, 255),
+    DistanceColor = Color3.fromRGB(190, 205, 215),
+    TracerColor = Color3.fromRGB(0, 220, 170),
+    ChamsColor = Color3.fromRGB(0, 220, 170)
+}
+local esp_entries = {}
 
-        esp_toggle("Box ESP", "universal_box_esp", esp.BoxESP, "Draws a box around valid player characters.", function(v) esp.BoxESP = v end)
-        esp_toggle("Corner Box", "universal_corner_box", esp.CornerBox, "Uses corner segments instead of a full box outline.", function(v) esp.CornerBox = v end)
-        esp_toggle("Name ESP", "universal_name_esp", esp.NameESP, "Displays each player's name above the character.", function(v) esp.NameESP = v end)
-        esp_toggle("Health Bar", "universal_health_bar", esp.HealthBar, "Draws a vertical health bar beside the target.", function(v) esp.HealthBar = v end)
-        esp_toggle("Distance ESP", "universal_distance_esp", esp.DistanceESP, "Shows distance from the local character in studs.", function(v) esp.DistanceESP = v end)
-        esp_toggle("Tracer", "universal_tracer", esp.TracerESP, "Draws a line from the selected origin to the target.", function(v) esp.TracerESP = v end)
-        esp_toggle("Chams", "universal_chams", esp.Chams, "Adds an always-visible character highlight.", function(v) esp.Chams = v end)
-        esp_toggle("Health Chams", "universal_health_chams", esp.HealthChams, "Changes chams color based on health.", function(v) esp.HealthChams = v end)
-        esp_toggle("Visible Check", "universal_visible_check", esp.VisibleCheck, "Hides ESP entries that are blocked by world geometry.", function(v) esp.VisibleCheck = v end)
-        esp_toggle("Team Check", "universal_team_check", esp.TeamCheck, "Hides players assigned to the local team.", function(v) esp.TeamCheck = v end)
-        esp_toggle("Alive Only", "universal_alive_only", esp.AliveOnly, "Hides entries for characters with no health.", function(v) esp.AliveOnly = v end)
-        esp_toggle("Distance Limit", "universal_distance_limit", esp.DistanceLimit, "Applies the maximum distance filter to all ESP features.", function(v) esp.DistanceLimit = v end)
-
-        esp_group:AddSlider({Name = "Max Distance", Description = "Maximum world distance for rendered ESP entries.", Min = 50, Max = 10000, Default = esp.MaxDistance, Rounding = 0, Flag = "universal_max_distance", Callback = function(v) esp.MaxDistance = v end})
-        esp_group:AddSlider({Name = "Update Rate", Description = "How frequently ESP entries are refreshed.", Min = 10, Max = 144, Default = esp.UpdateRate, Rounding = 0, Flag = "universal_update_rate", Callback = function(v) esp.UpdateRate = v end})
-        esp_group:AddSlider({Name = "Text Size", Description = "Size of ESP name and distance text.", Min = 8, Max = 24, Default = esp.TextSize, Rounding = 0, Flag = "universal_text_size", Callback = function(v) esp.TextSize = v end})
-        esp_group:AddSlider({Name = "Box Thickness", Description = "Thickness of box and corner outlines.", Min = 1, Max = 6, Default = esp.BoxThickness, Rounding = 0, Flag = "universal_box_thickness", Callback = function(v) esp.BoxThickness = v end})
-        esp_group:AddSlider({Name = "Box Scale", Description = "Vertical size of the ESP billboard.", Min = 3, Max = 10, Default = esp.BoxScale, Decimals = 1, Flag = "universal_box_scale", Callback = function(v) esp.BoxScale = v end})
-        esp_group:AddDropdown({Name = "Tracer Origin", Description = "Where screen-space tracer lines begin.", Items = {"Bottom", "Top", "Center", "Mouse"}, Default = esp.TracerOrigin, Flag = "universal_tracer_origin", Callback = function(v) esp.TracerOrigin = v end})
-        esp_group:AddColorPicker({Name = "Box Color", Description = "Color used for ESP box outlines.", Default = esp.BoxColor, Flag = "universal_box_color", Callback = function(v) esp.BoxColor = v end})
-        esp_group:AddColorPicker({Name = "Name Color", Description = "Color used for ESP names.", Default = esp.NameColor, Flag = "universal_name_color", Callback = function(v) esp.NameColor = v end})
-        esp_group:AddColorPicker({Name = "Distance Color", Description = "Color used for ESP distance text.", Default = esp.DistanceColor, Flag = "universal_distance_color", Callback = function(v) esp.DistanceColor = v end})
-        esp_group:AddColorPicker({Name = "Tracer Color", Description = "Color used for screen tracer lines.", Default = esp.TracerColor, Flag = "universal_tracer_color", Callback = function(v) esp.TracerColor = v end})
-        esp_group:AddColorPicker({Name = "Chams Color", Description = "Base highlight color used for player chams.", Default = esp.ChamsColor, Flag = "universal_chams_color", Callback = function(v) esp.ChamsColor = v end})
-    else
-        ESPSubtab:AddGroup("Status"):AddLabel("Universal ESP settings unavailable")
-    end
-else
-    ESPSubtab:AddGroup("Load error"):AddLabel(tostring(universal_error):sub(1, 180))
+local function esp_object(kind)
+    local object = Drawing.new(kind)
+    object.Visible = false
+    return object
 end
+
+local function esp_entry(player)
+    local entry = {
+        box = esp_object("Square"),
+        name = esp_object("Text"),
+        distance = esp_object("Text"),
+        team = esp_object("Text"),
+        weapon = esp_object("Text"),
+        health = esp_object("Line"),
+        tracer = esp_object("Line"),
+        corner = {},
+        skeleton = {},
+        arrow = esp_object("Triangle"),
+        highlight = nil,
+        player = player
+    }
+    for _ = 1, 8 do table.insert(entry.corner, esp_object("Line")) end
+    for _ = 1, 6 do table.insert(entry.skeleton, esp_object("Line")) end
+    entry.box.Filled = false
+    entry.box.Thickness = 1
+    entry.name.Center = true
+    entry.name.Outline = true
+    entry.distance.Center = true
+    entry.distance.Outline = true
+    entry.team.Center = true
+    entry.team.Outline = true
+    entry.weapon.Center = true
+    entry.weapon.Outline = true
+    entry.health.Thickness = 3
+    entry.tracer.Thickness = 1
+    esp_entries[player] = entry
+    return entry
+end
+
+local function hide_esp_entry(entry)
+    for _, object in pairs(entry) do
+        if typeof(object) == "userdata" then
+            pcall(function() object.Visible = false end)
+        end
+    end
+    for _, line in ipairs(entry.corner) do line.Visible = false end
+    for _, line in ipairs(entry.skeleton) do line.Visible = false end
+    if entry.highlight then entry.highlight.Enabled = false end
+end
+
+local function remove_esp_entry(player)
+    local entry = esp_entries[player]
+    if not entry then return end
+    for key, object in pairs(entry) do
+        if key ~= "player" and key ~= "corner" and key ~= "skeleton" and object then pcall(function() object:Remove() end) end
+    end
+    for _, line in ipairs(entry.corner) do pcall(function() line:Remove() end) end
+    for _, line in ipairs(entry.skeleton) do pcall(function() line:Remove() end) end
+    esp_entries[player] = nil
+end
+
+local function esp_visible(character, origin, target)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {LocalPlayer.Character, character}
+    local result = workspace:Raycast(origin, target - origin, params)
+    return result == nil
+end
+
+local function update_esp_entry(player, entry)
+    hide_esp_entry(entry)
+    if not esp.Enabled or player == LocalPlayer then return end
+    if esp.TeamCheck and player.Team == LocalPlayer.Team then return end
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local head = character and character:FindFirstChild("Head")
+    if not character or not humanoid or not root or not head or humanoid.Health <= 0 then return end
+    local camera_position = Camera.CFrame.Position
+    local distance = (camera_position - root.Position).Magnitude
+    if distance > esp.MaxDistance then return end
+    if esp.VisibleCheck and not esp_visible(character, camera_position, root.Position) then return end
+
+    local root_screen, root_on_screen = Camera:WorldToViewportPoint(root.Position)
+    local head_screen, head_on_screen = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.35, 0))
+    if not root_on_screen and not head_on_screen then
+        if esp.OffscreenArrows and root_screen.Z > 0 then
+            local viewport = Camera.ViewportSize
+            local center_screen = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
+            local target_screen = Vector2.new(root_screen.X, root_screen.Y)
+            local direction = target_screen - center_screen
+            if direction.Magnitude > 0 then
+                direction = direction.Unit
+                local position = center_screen + direction * math.min(viewport.X, viewport.Y) * 0.40
+                local side = Vector2.new(-direction.Y, direction.X) * 8
+                entry.arrow.Visible = true
+                entry.arrow.PointA = position + direction * 11
+                entry.arrow.PointB = position - direction * 8 + side
+                entry.arrow.PointC = position - direction * 8 - side
+                entry.arrow.Color = esp.BoxColor
+            end
+        end
+        return
+    end
+    local height = math.max(18, math.abs(root_screen.Y - head_screen.Y) * 2.25)
+    local width = math.max(10, height * 0.52)
+    local center = Vector2.new(head_screen.X, (head_screen.Y + root_screen.Y) * 0.5)
+    local top = center.Y - height * 0.5
+    local left = center.X - width * 0.5
+
+    if esp.Box then
+        entry.box.Visible = true
+        entry.box.Position = Vector2.new(left, top)
+        entry.box.Size = Vector2.new(width, height)
+        entry.box.Color = esp.BoxColor
+    end
+    if esp.CornerBox then
+        local corner = math.max(5, math.min(width, height) * 0.22)
+        local points = {
+            {Vector2.new(left, top), Vector2.new(left + corner, top)},
+            {Vector2.new(left, top), Vector2.new(left, top + corner)},
+            {Vector2.new(left + width, top), Vector2.new(left + width - corner, top)},
+            {Vector2.new(left + width, top), Vector2.new(left + width, top + corner)},
+            {Vector2.new(left, top + height), Vector2.new(left + corner, top + height)},
+            {Vector2.new(left, top + height), Vector2.new(left, top + height - corner)},
+            {Vector2.new(left + width, top + height), Vector2.new(left + width - corner, top + height)},
+            {Vector2.new(left + width, top + height), Vector2.new(left + width, top + height - corner)}
+        }
+        for index, pair in ipairs(points) do
+            local line = entry.corner[index]
+            line.Visible = true
+            line.From, line.To, line.Color = pair[1], pair[2], esp.BoxColor
+        end
+    end
+    if esp.Name then
+        entry.name.Visible = true
+        entry.name.Position = Vector2.new(center.X, top - esp.TextSize - 2)
+        entry.name.Text = player.DisplayName ~= player.Name and (player.DisplayName .. " [" .. player.Name .. "]") or player.Name
+        entry.name.Size = esp.TextSize
+        entry.name.Color = esp.NameColor
+    end
+    if esp.TeamText then
+        entry.team.Visible = true
+        entry.team.Position = Vector2.new(center.X, top - esp.TextSize * 2 - 4)
+        entry.team.Text = player.Team and player.Team.Name or "Neutral"
+        entry.team.Size = esp.TextSize - 2
+        entry.team.Color = esp.NameColor
+    end
+    if esp.Weapon then
+        local tool = character:FindFirstChildOfClass("Tool")
+        entry.weapon.Visible = true
+        entry.weapon.Position = Vector2.new(center.X, top + height + esp.TextSize + 4)
+        entry.weapon.Text = tool and tool.Name or ""
+        entry.weapon.Size = esp.TextSize - 2
+        entry.weapon.Color = esp.DistanceColor
+    end
+    if esp.Distance then
+        entry.distance.Visible = true
+        entry.distance.Position = Vector2.new(center.X, top + height + 2)
+        entry.distance.Text = string.format("%dm", math.floor(distance + 0.5))
+        entry.distance.Size = esp.TextSize - 1
+        entry.distance.Color = esp.DistanceColor
+    end
+    if esp.Health then
+        local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+        entry.health.Visible = true
+        entry.health.From = Vector2.new(left - 5, top + height)
+        entry.health.To = Vector2.new(left - 5, top + height - height * ratio)
+        entry.health.Color = Color3.fromRGB(255 * (1 - ratio), 255 * ratio, 80)
+        if esp.HealthText then
+            entry.distance.Visible = true
+            entry.distance.Position = Vector2.new(left - 22, top + height - height * ratio)
+            entry.distance.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
+            entry.distance.Size = esp.TextSize - 1
+            entry.distance.Color = entry.health.Color
+        end
+    end
+    if esp.Skeleton then
+        local bones = {
+            {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+            {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"},
+            {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}
+        }
+        for index, bone in ipairs(bones) do
+            local first = character:FindFirstChild(bone[1]) or (bone[1] == "UpperTorso" and root)
+            local second = character:FindFirstChild(bone[2])
+            local line = entry.skeleton[index]
+            if first and second then
+                local first_screen, first_visible = Camera:WorldToViewportPoint(first.Position)
+                local second_screen, second_visible = Camera:WorldToViewportPoint(second.Position)
+                line.Visible = first_visible or second_visible
+                line.From = Vector2.new(first_screen.X, first_screen.Y)
+                line.To = Vector2.new(second_screen.X, second_screen.Y)
+                line.Color = esp.BoxColor
+            else
+                line.Visible = false
+            end
+        end
+    end
+    if esp.Tracer then
+        entry.tracer.Visible = true
+        entry.tracer.From = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y)
+        entry.tracer.To = Vector2.new(center.X, center.Y)
+        entry.tracer.Color = esp.TracerColor
+    end
+    if esp.Chams then
+        if not entry.highlight or not entry.highlight.Parent then
+            entry.highlight = Instance.new("Highlight")
+            entry.highlight.Name = "DauxESPHighlight"
+            entry.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            entry.highlight.Parent = character
+        end
+        entry.highlight.Adornee = character
+        entry.highlight.Enabled = true
+        entry.highlight.FillColor = esp.ChamsColor
+        entry.highlight.OutlineColor = esp.ChamsColor
+        entry.highlight.FillTransparency = 0.78
+        entry.highlight.OutlineTransparency = 0.15
+    end
+end
+
+local function esp_should_collect(player)
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local head = character and character:FindFirstChild("Head")
+    if not character or not humanoid or humanoid.Health <= 0 or not root or not head then
+        return true
+    end
+    if esp.OffscreenArrows then return false end
+    local _, root_visible = Camera:WorldToViewportPoint(root.Position)
+    local _, head_visible = Camera:WorldToViewportPoint(head.Position)
+    return not root_visible and not head_visible
+end
+
+local esp_group = ESPSubtab:AddGroup("Player ESP", Library.Icons.user)
+add_bound_checkbox(esp_group, "Enable ESP", "daux_esp_enabled", esp.Enabled, function(v) esp.Enabled = v end)
+add_bound_checkbox(esp_group, "Box", "daux_esp_box", esp.Box, function(v) esp.Box = v end)
+add_bound_checkbox(esp_group, "Corner Box", "daux_esp_corner_box", esp.CornerBox, function(v) esp.CornerBox = v end)
+add_bound_checkbox(esp_group, "Name", "daux_esp_name", esp.Name, function(v) esp.Name = v end)
+add_bound_checkbox(esp_group, "Team", "daux_esp_team_text", esp.TeamText, function(v) esp.TeamText = v end)
+add_bound_checkbox(esp_group, "Weapon", "daux_esp_weapon", esp.Weapon, function(v) esp.Weapon = v end)
+add_bound_checkbox(esp_group, "Health Bar", "daux_esp_health", esp.Health, function(v) esp.Health = v end)
+add_bound_checkbox(esp_group, "Health Text", "daux_esp_health_text", esp.HealthText, function(v) esp.HealthText = v end)
+add_bound_checkbox(esp_group, "Distance", "daux_esp_distance", esp.Distance, function(v) esp.Distance = v end)
+add_bound_checkbox(esp_group, "Tracer", "daux_esp_tracer", esp.Tracer, function(v) esp.Tracer = v end)
+add_bound_checkbox(esp_group, "Skeleton", "daux_esp_skeleton", esp.Skeleton, function(v) esp.Skeleton = v end)
+add_bound_checkbox(esp_group, "Offscreen Arrows", "daux_esp_arrows", esp.OffscreenArrows, function(v) esp.OffscreenArrows = v end)
+add_bound_checkbox(esp_group, "Chams", "daux_esp_chams", esp.Chams, function(v) esp.Chams = v end)
+add_bound_checkbox(esp_group, "Team Check", "daux_esp_team_check", esp.TeamCheck, function(v) esp.TeamCheck = v end)
+add_bound_checkbox(esp_group, "Visible Check", "daux_esp_visible_check", esp.VisibleCheck, function(v) esp.VisibleCheck = v end)
+esp_group:AddSlider({Name = "Max Distance", Min = 50, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end})
+esp_group:AddSlider({Name = "Text Size", Min = 8, Max = 20, Default = esp.TextSize, Rounding = 0, Flag = "daux_esp_text_size", Callback = function(v) esp.TextSize = v end})
+esp_group:AddColorPicker({Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end})
+esp_group:AddColorPicker({Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end})
+for _, player in ipairs(GetPlayers(Players)) do if player ~= LocalPlayer then esp_entry(player) end end
+Players.PlayerAdded:Connect(function(player) if esp.Enabled then esp_entry(player) end end)
+Players.PlayerRemoving:Connect(remove_esp_entry)
+RunService.RenderStepped:Connect(function()
+    Camera = workspace.CurrentCamera or Camera
+    if not esp.Enabled then
+        for player in pairs(esp_entries) do remove_esp_entry(player) end
+        return
+    end
+    for _, player in ipairs(GetPlayers(Players)) do
+        if player ~= LocalPlayer then
+            local entry = esp_entries[player]
+            if esp_should_collect(player) then
+                if entry then remove_esp_entry(player) end
+            else
+                update_esp_entry(player, entry or esp_entry(player))
+            end
+        end
+    end
+end)
+
+local event_feed = {
+    HitLogs = true,
+    HarmedLogs = true,
+    Duration = 4,
+    entries = {},
+    health = {},
+    hit_cache = {}
+}
+
+local function push_event(message, color)
+    local object = Drawing.new("Text")
+    object.Text = message
+    object.Size = 14
+    object.Color = color
+    object.Outline = true
+    object.Visible = true
+    table.insert(event_feed.entries, {object = object, expires = tick() + event_feed.Duration})
+end
+
+local function update_event_feed()
+    local now = tick()
+    local visible_index = 0
+    for index = #event_feed.entries, 1, -1 do
+        local entry = event_feed.entries[index]
+        if now >= entry.expires then
+            pcall(function() entry.object:Remove() end)
+            table.remove(event_feed.entries, index)
+        end
+    end
+    local viewport = Camera.ViewportSize
+    for _, entry in ipairs(event_feed.entries) do
+        visible_index += 1
+        entry.object.Position = Vector2.new(viewport.X - 285, 70 + (visible_index - 1) * 22)
+        entry.object.Visible = true
+    end
+end
+
+local function play_hit_sound()
+    if not SilentAimSettings.HitSoundEnabled then return end
+    if not HitSound then
+        HitSound = Instance.new("Sound")
+        HitSound.Name = "DauxHitSound"
+        HitSound.SoundId = "rbxassetid://6026984224"
+        HitSound.Parent = game:GetService("SoundService")
+    end
+    HitSound.Volume = math.clamp(SilentAimSettings.HitSoundVolume or 0.65, 0, 1)
+    HitSound.TimePosition = 0
+    HitSound:Play()
+end
+
+local function update_damage_logs()
+    for _, player in ipairs(GetPlayers(Players)) do
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            local health = humanoid.Health
+            local previous = event_feed.health[player]
+            if previous and health < previous - 0.05 then
+                local damage = math.floor(previous - health + 0.5)
+                if player == LocalPlayer then
+                    if event_feed.HarmedLogs then push_event(string.format("HARMED  -%d", damage), Color3.fromRGB(255, 90, 90)) end
+                elseif player == LastTriggeredPlayer
+                    and tick() - LastTriggeredAt <= 0.8
+                    and event_feed.HitLogs
+                then
+                    local now = tick()
+                    local previous_hit = event_feed.hit_cache[player]
+                    if not previous_hit or now - previous_hit > 0.65 then
+                        push_event(string.format("Hit %s for %d", player.DisplayName or player.Name, damage), Color3.fromRGB(100, 255, 170))
+                        event_feed.hit_cache[player] = now
+                    end
+                end
+                if player == LastTriggeredPlayer and tick() - LastTriggeredAt <= 0.8 then
+                    play_hit_sound()
+                    LastTriggeredPlayer = nil
+                end
+            end
+            event_feed.health[player] = health
+        else
+            event_feed.health[player] = nil
+        end
+    end
+    update_event_feed()
+end
+
+local event_group = ESPSubtab:AddGroup("Event Feed", Library.Icons.user)
+add_bound_checkbox(event_group, "Hit Logs", "daux_hit_logs", event_feed.HitLogs, function(v) event_feed.HitLogs = v end)
+add_bound_checkbox(event_group, "Harmed Logs", "daux_harmed_logs", event_feed.HarmedLogs, function(v) event_feed.HarmedLogs = v end)
+event_group:AddSlider({Name = "Log Duration", Min = 1, Max = 10, Default = event_feed.Duration, Rounding = 0, Flag = "daux_log_duration", Callback = function(v) event_feed.Duration = v end})
+RunService.RenderStepped:Connect(update_damage_logs)
 
 if autoerad_loaded then
     local config = get_runtime_value("AutoErad_Config")
@@ -1142,6 +1669,18 @@ else
     AutoEradSubtab:AddGroup("Load error"):AddLabel(tostring(autoerad_error):sub(1, 180))
 end
 
+local DiagnosticsSubtab = ExternalTab:AddSubtab("Diagnostics")
+local DiagnosticsGroup = DiagnosticsSubtab:AddGroup("Optional Refresh", Library.Icons.code)
+DiagnosticsGroup:AddLabel("Retry a dependency only after its first load fails.")
+DiagnosticsGroup:AddButton({Name = "Refresh EQR Core", Callback = function()
+    local ok, err = pcall(load_eqr_core)
+    if not ok then warn("[Refresh] EQR failed: " .. tostring(err)) end
+end})
+DiagnosticsGroup:AddButton({Name = "Refresh Auto Erad", Callback = function()
+    local ok, err = pcall(load_autoerad_core)
+    if not ok then warn("[Refresh] Auto Erad failed: " .. tostring(err)) end
+end})
+
 resume(create(function()
     RenderStepped:Connect(function()
         if SilentAimSettings.FovEnabled then
@@ -1150,51 +1689,25 @@ resume(create(function()
             restoreFov()
         end
         applyWorldVisuals()
-        if is_aim_active()
-            and SilentAimSettings.AimMode == "Legit"
+        if SilentAimSettings.AimMode == "Legit"
             and SilentAimSettings.LegitEnabled
             and Toggles.TriggerBotEnabled
             and Toggles.TriggerBotEnabled.Value
         then
-            local TriggerTarget
-            local TargetInstance = Mouse.Target
-            if TargetInstance then
-                local TargetPlayer = getPlayerForInstance(TargetInstance)
-                if TargetPlayer
-                    and TargetPlayer ~= LocalPlayer
-                    and (not SilentAimSettings.LegitTeamCheck or TargetPlayer.Team ~= LocalPlayer.Team)
-                then
-                    local Character = TargetPlayer.Character
-                    local Humanoid = Character and FindFirstChild(Character, "Humanoid")
-                    local Root = Character and FindFirstChild(Character, "HumanoidRootPart")
-                    if Humanoid and Humanoid.Health > 0 and Root then
-                        local LocalRoot = LocalPlayer.Character and FindFirstChild(LocalPlayer.Character, "HumanoidRootPart")
-                        if not LocalRoot or (LocalRoot.Position - Root.Position).Magnitude <= SilentAimSettings.TriggerMaxDistance then
-                            TriggerTarget = Root
-                        end
-                    end
-                end
-            end
-
-            if not TriggerTarget then
-                local AimTarget = getClosestPlayer()
-                if AimTarget then
-                    TriggerTarget = AimTarget
-                end
-            end
-
-            if TriggerTarget then
+            local trigger_player, trigger_part = getTriggerTarget()
+            if trigger_player and trigger_part then
                 local now = tick()
-                local delaySeconds = (SilentAimSettings.TriggerBotDelay or 0) / 1000
-                local hitChance = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100)
-                if (now - LastTriggerTime) >= delaySeconds
-                    and (TriggerRandom:NextNumber() * 100) <= hitChance
+                local delay_seconds = (SilentAimSettings.TriggerBotDelay or 0) / 1000
+                local hit_chance = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100)
+                if (now - LastTriggerTime) >= delay_seconds
+                    and (TriggerRandom:NextNumber() * 100) <= hit_chance
                 then
-                    if SilentAimSettings.TriggerFreezeEnabled then
-                        freezeTargetOneFrame(TriggerTarget)
+                    if SilentAimSettings.TriggerFreezeEnabled then freezeTargetOneFrame(trigger_part) end
+                    if pressMouseOne() then
+                        LastTriggeredPlayer = trigger_player
+                        LastTriggeredAt = now
+                        LastTriggerTime = now
                     end
-                    pressMouseOne()
-                    LastTriggerTime = now
                 end
             end
         end
