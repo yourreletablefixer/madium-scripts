@@ -499,7 +499,8 @@ local function getClosestPlayer()
 end
 
 -- ui creating & handling
-local ui_source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
+local path = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
+local ui_source = path
 local demo_start = ui_source:find("\nlocal Window = Library:CreateWindow", 1, true)
 if demo_start then
     ui_source = ui_source:sub(1, demo_start - 1) .. "\nreturn Library"
