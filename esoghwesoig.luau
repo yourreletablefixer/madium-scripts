@@ -86,6 +86,21 @@ local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 
+local function http_get(url)
+    local request_fn = request or http_request
+    if not request_fn and syn then request_fn = syn.request end
+    if not request_fn and fluxus then request_fn = fluxus.request end
+    assert(type(request_fn) == "function", "No executor HTTP request function available")
+
+    local response = request_fn({Url = url, Method = "GET"})
+    assert(response and response.Body, "HTTP request returned no body: " .. tostring(url))
+    if response.StatusCode then
+        assert(response.StatusCode >= 200 and response.StatusCode < 400,
+            "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
+    end
+    return response.Body
+end
+
 local LocalPlayer = Players.LocalPlayer
 local Mouse = LocalPlayer:GetMouse()
 
@@ -499,7 +514,7 @@ local function getClosestPlayer()
 end
 
 -- ui creating & handling
-local path = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
+local path = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
 local ui_source = path
 local demo_start = ui_source:find("\nlocal Window = Library:CreateWindow", 1, true)
 if demo_start then
@@ -779,7 +794,7 @@ end})
 
 -- EQR feature core: load only the feature implementations via readfile and omit legacy UI.
 local function load_eqr_core()
-    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/blob/main/eqr.luau")
+    local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/eqr.luau")
     local core_start = source:find("NO FAIL LOCKPICK", 1, true)
     local ui_start = source:find("5. Funkcja tworzenia", 1, true)
     assert(core_start and ui_start and ui_start > core_start, "EQR feature core markers were not found")
@@ -868,7 +883,7 @@ else
 end
 
 local function load_universal_esp_core()
-    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/universal.luau")
+    local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/universal.luau")
     local body = source
     body = body:gsub("local Settings = (%b{})", "local Settings = %1; _G.UniversalESP_Settings = Settings", 1)
     local chunk, compile_error = loadstring(body)
@@ -879,7 +894,7 @@ local function load_universal_esp_core()
 end
 
 local function load_autoerad_core()
-    local source = HttpService:GetAsync("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/autoerad.luau")
+    local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/autoerad.luau")
     local ui_start = source:find("-- DRAGGABLE UI", 1, true)
     assert(ui_start, "Auto Eradicator UI marker was not found")
     local body = source:sub(1, ui_start - 1)
