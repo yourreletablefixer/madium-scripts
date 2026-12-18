@@ -49,6 +49,16 @@ local SilentAimSettings = {
     WorldFogStart = 100,
     WorldFogEnd = 1000,
     WorldExposure = 1,
+    WorldColorCorrectionEnabled = false,
+    WorldTintR = 1,
+    WorldTintG = 1,
+    WorldTintB = 1,
+    WorldSaturation = 0.15,
+    WorldContrast = 0.10,
+    WorldAtmosphereEnabled = false,
+    WorldAtmosphereDensity = 0.25,
+    WorldAtmosphereHaze = 0,
+    WorldAtmosphereGlare = 0,
     LookCollideEnabled = false,
     LookCollideDistance = 200,
     LookCollideRestoreOnDisable = true,
@@ -293,6 +303,49 @@ local function applyFov()
         camera.FieldOfView = math.clamp(SilentAimSettings.FovValue or 90, 20, 120)
     end
 end
+local WorldColorCorrection
+local WorldAtmosphere
+
+local function removeWorldEffect(effect)
+    if effect then
+        pcall(function() effect:Destroy() end)
+    end
+end
+
+local function applyWorldEffects()
+    if SilentAimSettings.WorldColorCorrectionEnabled then
+        if not WorldColorCorrection or not WorldColorCorrection.Parent then
+            WorldColorCorrection = Instance.new("ColorCorrectionEffect")
+            WorldColorCorrection.Name = "DauxWorldColorCorrection"
+            WorldColorCorrection.Parent = WorldLighting
+        end
+        WorldColorCorrection.Enabled = true
+        WorldColorCorrection.TintColor = Color3.new(
+            math.clamp(SilentAimSettings.WorldTintR or 1, 0, 1),
+            math.clamp(SilentAimSettings.WorldTintG or 1, 0, 1),
+            math.clamp(SilentAimSettings.WorldTintB or 1, 0, 1)
+        )
+        WorldColorCorrection.Saturation = math.clamp(SilentAimSettings.WorldSaturation or 0, -1, 1)
+        WorldColorCorrection.Contrast = math.clamp(SilentAimSettings.WorldContrast or 0, -1, 1)
+    else
+        removeWorldEffect(WorldColorCorrection)
+        WorldColorCorrection = nil
+    end
+
+    if SilentAimSettings.WorldAtmosphereEnabled then
+        if not WorldAtmosphere or not WorldAtmosphere.Parent then
+            WorldAtmosphere = Instance.new("Atmosphere")
+            WorldAtmosphere.Name = "DauxWorldAtmosphere"
+            WorldAtmosphere.Parent = WorldLighting
+        end
+        WorldAtmosphere.Density = math.clamp(SilentAimSettings.WorldAtmosphereDensity or 0, 0, 1)
+        WorldAtmosphere.Haze = math.clamp(SilentAimSettings.WorldAtmosphereHaze or 0, 0, 10)
+        WorldAtmosphere.Glare = math.clamp(SilentAimSettings.WorldAtmosphereGlare or 0, 0, 10)
+    else
+        removeWorldEffect(WorldAtmosphere)
+        WorldAtmosphere = nil
+    end
+end
 
 local function restoreFov()
     local camera = workspace.CurrentCamera
@@ -326,6 +379,7 @@ local function applyWorldVisuals()
     pcall(function()
         WorldLighting.ExposureCompensation = SilentAimSettings.WorldExposure or 1
     end)
+    applyWorldEffects()
 end
 
 local function getPlayerForInstance(instance)
@@ -540,30 +594,40 @@ local function add_subtab(tab, name)
     return tab:AddSubtab(name)
 end
 
-local GeneralTab = Window:AddTab("General", Library.Icons.crosshairs)
-local Main = add_subtab(GeneralTab, "Main")
-local MainGroup = Main:AddGroup("Aim", Library.Icons.crosshairs)
+local legit_enabled
+local rage_enabled
 
-local enabled = MainGroup:AddCheckbox({Name = "Master Enabled", Default = SilentAimSettings.Enabled, Flag = "aim_Enabled", Callback = function(value)
-    if Toggles.aim_Enabled then Toggles.aim_Enabled.Value = value end
-    SilentAimSettings.Enabled = value
-    mouse_box.Visible = value
-end})
-Toggles.aim_Enabled = bind_control(Toggles, "aim_Enabled", enabled, SilentAimSettings.Enabled)
-MainGroup:AddKeybind({Name = "Aim key", Default = Enum.KeyCode.RightAlt, Flag = "aim_Enabled_KeyPicker", Callback = function()
-    Toggles.aim_Enabled:SetValue(not Toggles.aim_Enabled.Value)
-end})
+local function set_aim_enabled(mode, value)
+    value = value == true
+    if mode == "Legit" then
+        SilentAimSettings.LegitEnabled = value
+        if value then
+            SilentAimSettings.RageEnabled = false
+            SilentAimSettings.AimMode = "Legit"
+            if Toggles.RageEnabled then Toggles.RageEnabled.Value = false end
+            if rage_enabled and rage_enabled.Set then rage_enabled:Set(false) end
+        end
+    elseif mode == "Rage" then
+        SilentAimSettings.RageEnabled = value
+        if value then
+            SilentAimSettings.LegitEnabled = false
+            SilentAimSettings.AimMode = "Rage"
+            if Toggles.LegitEnabled then Toggles.LegitEnabled.Value = false end
+            if legit_enabled and legit_enabled.Set then legit_enabled:Set(false) end
+        end
+    end
+end
 
-local aim_mode = MainGroup:AddDropdown({Name = "Aim Mode", Items = {"Legit", "Rage"}, Default = SilentAimSettings.AimMode, Flag = "AimMode", Callback = function(value)
-    SilentAimSettings.AimMode = value
-end})
-Options.AimMode = bind_control(Options, "AimMode", aim_mode, SilentAimSettings.AimMode)
+local function is_aim_active()
+    return (SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled)
+        or (SilentAimSettings.AimMode == "Rage" and SilentAimSettings.RageEnabled)
+end
 
 local LegitTab = Window:AddTab("Legit", Library.Icons.mouse)
 local Legit = add_subtab(LegitTab, "Aimbot")
 local LegitAim = Legit:AddGroup("Legit Aimbot", Library.Icons.crosshairs)
-local legit_enabled = LegitAim:AddCheckbox({Name = "Legit Enabled", Default = SilentAimSettings.LegitEnabled, Flag = "LegitEnabled", Callback = function(value)
-    SilentAimSettings.LegitEnabled = value
+legit_enabled = LegitAim:AddCheckbox({Name = "Legit Enabled", Default = SilentAimSettings.LegitEnabled, Flag = "LegitEnabled", Callback = function(value)
+    set_aim_enabled("Legit", value)
 end})
 Toggles.LegitEnabled = bind_control(Toggles, "LegitEnabled", legit_enabled, SilentAimSettings.LegitEnabled)
 LegitAim:AddKeybind({Name = "Legit key", Default = Enum.KeyCode.LeftControl, Flag = "LegitEnabledKey", Callback = function()
@@ -627,8 +691,8 @@ Toggles.TriggerFreezeEnabled = bind_control(Toggles, "TriggerFreezeEnabled", tri
 local RageTab = Window:AddTab("Rage", Library.Icons.dagger)
 local Rage = add_subtab(RageTab, "Aimbot")
 local RageAim = Rage:AddGroup("Ragebot", Library.Icons.crosshairs)
-local rage_enabled = RageAim:AddCheckbox({Name = "Rage Enabled", Default = SilentAimSettings.RageEnabled, Flag = "RageEnabled", Callback = function(value)
-    SilentAimSettings.RageEnabled = value
+rage_enabled = RageAim:AddCheckbox({Name = "Rage Enabled", Default = SilentAimSettings.RageEnabled, Flag = "RageEnabled", Callback = function(value)
+    set_aim_enabled("Rage", value)
 end})
 Toggles.RageEnabled = bind_control(Toggles, "RageEnabled", rage_enabled, SilentAimSettings.RageEnabled)
 RageAim:AddKeybind({Name = "Rage key", Default = Enum.KeyCode.LeftAlt, Flag = "RageEnabledKey", Callback = function()
@@ -703,7 +767,8 @@ local offset_team_check = RageOffset:AddCheckbox({Name = "Offset Team Check", De
 end})
 Toggles.RageOffsetTeamCheck = bind_control(Toggles, "RageOffsetTeamCheck", offset_team_check, SilentAimSettings.RageOffsetTeamCheck)
 
-local Visuals = add_subtab(GeneralTab, "Visuals")
+local VisualsTab = Window:AddTab("Visuals", Library.Icons.pallet)
+local Visuals = add_subtab(VisualsTab, "Aim Visuals")
 local VisualGroup = Visuals:AddGroup("Field Of View", Library.Icons.crosshairs)
 local visible = VisualGroup:AddCheckbox({Name = "Show FOV Circle", Default = SilentAimSettings.FOVVisible, Flag = "Visible", Callback = function(value)
     if Toggles.Visible then Toggles.Visible.Value = value end
@@ -735,7 +800,7 @@ Toggles.MousePosition = bind_control(Toggles, "MousePosition", mouse_position, S
 local mouse_color = VisualGroup:AddColorPicker({Name = "Target Color", Default = Color3.fromRGB(54, 57, 241), Flag = "MouseVisualizeColor", Callback = function(value) if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end; mouse_box.Color = value end})
 Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", mouse_color, Color3.fromRGB(54, 57, 241))
 
-local Prediction = add_subtab(GeneralTab, "Prediction")
+local Prediction = add_subtab(VisualsTab, "Prediction")
 local PredictionGroup = Prediction:AddGroup("Prediction")
 local prediction = PredictionGroup:AddCheckbox({Name = "Mouse.Hit/Target Prediction", Default = SilentAimSettings.MouseHitPrediction, Flag = "Prediction", Callback = function(value) if Toggles.Prediction then Toggles.Prediction.Value = value end; SilentAimSettings.MouseHitPrediction = value end})
 Toggles.Prediction = bind_control(Toggles, "Prediction", prediction, SilentAimSettings.MouseHitPrediction)
@@ -761,8 +826,6 @@ ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
     local file_name = Options.LoadConfigurationDropdown.Value
     if file_name and table.find(GetFiles(), file_name) then
         LoadFile(file_name)
-        if Toggles.aim_Enabled then Toggles.aim_Enabled:SetValue(SilentAimSettings.Enabled) end
-        if Options.AimMode then Options.AimMode:SetValue(SilentAimSettings.AimMode) end
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
@@ -774,6 +837,15 @@ ConfigGroup:AddButton({Name = "Load Configuration", Callback = function()
         if Toggles.EQR_FovEnabled then Toggles.EQR_FovEnabled:SetValue(SilentAimSettings.FovEnabled) end
         if Toggles.WorldFullBright then Toggles.WorldFullBright:SetValue(SilentAimSettings.FullBrightEnabled) end
         if Toggles.WorldFogEnabled then Toggles.WorldFogEnabled:SetValue(SilentAimSettings.WorldFogEnabled) end
+        if Toggles.WorldColorCorrection then Toggles.WorldColorCorrection:SetValue(SilentAimSettings.WorldColorCorrectionEnabled) end
+        if Toggles.WorldAtmosphere then Toggles.WorldAtmosphere:SetValue(SilentAimSettings.WorldAtmosphereEnabled) end
+        if Options.WorldTint then
+            Options.WorldTint:SetValue(Color3.new(
+                SilentAimSettings.WorldTintR or 1,
+                SilentAimSettings.WorldTintG or 1,
+                SilentAimSettings.WorldTintB or 1
+            ))
+        end
         if Options.TriggerBotDelay then Options.TriggerBotDelay:SetValue(SilentAimSettings.TriggerBotDelay) end
         if Options.TriggerBotHitChance then Options.TriggerBotHitChance:SetValue(SilentAimSettings.TriggerBotHitChance) end
         if Options.TriggerBotSeed then Options.TriggerBotSeed:SetValue(SilentAimSettings.TriggerBotSeed) end
@@ -942,6 +1014,47 @@ WorldLightingGroup:AddSlider({Name = "Exposure", Description = "Local exposure c
     applyWorldVisuals()
 end})
 
+local WorldPostGroup = WorldGeneral:AddGroup("Post Processing", Library.Icons.pallet)
+local world_color = WorldPostGroup:AddCheckbox({Name = "Color Correction", Description = "Applies a local saturation, contrast, and tint profile.", Default = SilentAimSettings.WorldColorCorrectionEnabled, Flag = "world_color_correction", Callback = function(value)
+    SilentAimSettings.WorldColorCorrectionEnabled = value
+    applyWorldVisuals()
+end})
+Toggles.WorldColorCorrection = bind_control(Toggles, "WorldColorCorrection", world_color, SilentAimSettings.WorldColorCorrectionEnabled)
+local world_tint = WorldPostGroup:AddColorPicker({Name = "World Tint", Default = Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1), Flag = "world_tint", Callback = function(value)
+    SilentAimSettings.WorldTintR = value.R
+    SilentAimSettings.WorldTintG = value.G
+    SilentAimSettings.WorldTintB = value.B
+    applyWorldVisuals()
+end})
+Options.WorldTint = bind_control(Options, "WorldTint", world_tint, Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1))
+WorldPostGroup:AddSlider({Name = "Saturation", Description = "Color intensity applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldSaturation, Decimals = 2, Flag = "world_saturation", Callback = function(value)
+    SilentAimSettings.WorldSaturation = value
+    applyWorldVisuals()
+end})
+WorldPostGroup:AddSlider({Name = "Contrast", Description = "Local contrast applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldContrast, Decimals = 2, Flag = "world_contrast", Callback = function(value)
+    SilentAimSettings.WorldContrast = value
+    applyWorldVisuals()
+end})
+
+local WorldAtmosphereGroup = WorldGeneral:AddGroup("Atmosphere", Library.Icons.ghost)
+local world_atmosphere = WorldAtmosphereGroup:AddCheckbox({Name = "Custom Atmosphere", Description = "Adds a local atmosphere effect without modifying the game source.", Default = SilentAimSettings.WorldAtmosphereEnabled, Flag = "world_atmosphere", Callback = function(value)
+    SilentAimSettings.WorldAtmosphereEnabled = value
+    applyWorldVisuals()
+end})
+Toggles.WorldAtmosphere = bind_control(Toggles, "WorldAtmosphere", world_atmosphere, SilentAimSettings.WorldAtmosphereEnabled)
+WorldAtmosphereGroup:AddSlider({Name = "Density", Min = 0, Max = 1, Default = SilentAimSettings.WorldAtmosphereDensity, Decimals = 2, Flag = "world_atmosphere_density", Callback = function(value)
+    SilentAimSettings.WorldAtmosphereDensity = value
+    applyWorldVisuals()
+end})
+WorldAtmosphereGroup:AddSlider({Name = "Haze", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereHaze, Decimals = 2, Flag = "world_atmosphere_haze", Callback = function(value)
+    SilentAimSettings.WorldAtmosphereHaze = value
+    applyWorldVisuals()
+end})
+WorldAtmosphereGroup:AddSlider({Name = "Glare", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereGlare, Decimals = 2, Flag = "world_atmosphere_glare", Callback = function(value)
+    SilentAimSettings.WorldAtmosphereGlare = value
+    applyWorldVisuals()
+end})
+
 local WorldFogGroup = WorldGeneral:AddGroup("Fog", Library.Icons.ghost)
 local world_fog = WorldFogGroup:AddCheckbox({Name = "Custom Fog", Description = "Overrides the local fog start and end distances.", Default = SilentAimSettings.WorldFogEnabled, Flag = "world_fog_enabled", Callback = function(value)
     SilentAimSettings.WorldFogEnabled = value
@@ -1037,7 +1150,7 @@ resume(create(function()
             restoreFov()
         end
         applyWorldVisuals()
-        if Toggles.aim_Enabled.Value
+        if is_aim_active()
             and SilentAimSettings.AimMode == "Legit"
             and SilentAimSettings.LegitEnabled
             and Toggles.TriggerBotEnabled
@@ -1092,7 +1205,7 @@ resume(create(function()
             restoreLookCollide()
         end
 
-        if Toggles.aim_Enabled.Value
+        if is_aim_active()
             and SilentAimSettings.AimMode == "Rage"
         then
             if SilentAimSettings.RageEnabled and SilentAimSettings.RageOffsetEnabled then
@@ -1105,7 +1218,7 @@ resume(create(function()
             restorePlayerOffsets()
         end
 
-        if Toggles.aim_Enabled.Value and SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled then
+        if is_aim_active() and SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled then
             local Activation = SilentAimSettings.LegitActivation
             local Activated = Activation == "Always"
                 or (Activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
@@ -1125,7 +1238,7 @@ resume(create(function()
             end
         end
 
-        if Toggles.MousePosition.Value and Toggles.aim_Enabled.Value then
+        if Toggles.MousePosition.Value and is_aim_active() then
             if getClosestPlayer() then 
                 local Root = getClosestPlayer().Parent.PrimaryPart or getClosestPlayer()
                 local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position);
@@ -1154,7 +1267,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Arguments = {...}
     local self = Arguments[1]
     local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local RageActive = Toggles.aim_Enabled.Value
+    local RageActive = is_aim_active()
         and SilentAimSettings.AimMode == "Rage"
         and SilentAimSettings.RageEnabled
     if RageActive and self == workspace and not checkcaller() and chance == true then
@@ -1218,7 +1331,7 @@ local oldIndex = nil
 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
     if self == Mouse
         and not checkcaller()
-        and Toggles.aim_Enabled.Value
+        and is_aim_active()
         and SilentAimSettings.AimMode == "Rage"
         and SilentAimSettings.RageEnabled
         and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
