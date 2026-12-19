@@ -160,6 +160,23 @@ local function http_post_json(url, payload)
     return response.Body
 end
 
+local function http_post_raw(url, body)
+    local request_fn = request or http_request
+    if not request_fn and syn then request_fn = syn.request end
+    if not request_fn and fluxus then request_fn = fluxus.request end
+    assert(type(request_fn) == "function", "No executor HTTP request function available")
+    local response = request_fn({
+        Url = url,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "text/plain", ["User-Agent"] = "daux-config/1.0" },
+        Body = body
+    })
+    assert(response and response.Body, "HTTP raw POST returned no body: " .. tostring(url))
+    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
+        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
+    return response.Body:gsub("%s+$", "")
+end
+
 local LocalPlayer = Players.LocalPlayer
 local Mouse = LocalPlayer:GetMouse()
 
@@ -236,67 +253,62 @@ function CalculateChance(Percentage)
 end
 
 
---[[file handling]] do 
-    if not isfolder(MainFileName) then 
-        makefolder(MainFileName);
-    end
-    
-    if not isfolder(string.format("%s/%s", MainFileName, tostring(game.PlaceId))) then 
-        makefolder(string.format("%s/%s", MainFileName, tostring(game.PlaceId)))
-    end
-end
-
 -- functions
 local ConfigVersion = 2
-local ConfigDirectory = string.format("%s/%s", MainFileName, tostring(game.PlaceId))
-local RemoteIndexFile = ConfigDirectory .. "/remote_config_links.json"
-
-local function read_remote_index()
-    if not isfile(RemoteIndexFile) then return {} end
-    local ok, index = pcall(function() return HttpService:JSONDecode(readfile(RemoteIndexFile)) end)
-    return ok and type(index) == "table" and index or {}
+local function normalize_config_name(file_name)
+    assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
+    file_name = file_name:gsub("%.lua$", "")
+    assert(file_name ~= "" and not file_name:find("[\\/]"), "invalid configuration name")
+    assert(not file_name:find("%.%.", 1, true), "invalid configuration name")
+    return file_name
 end
 
-local function write_remote_index(index)
-    writefile(RemoteIndexFile, HttpService:JSONEncode(index))
+local function config_path(file_name)
+    return normalize_config_name(file_name) .. ".lua"
+end
+
+local function lua_serialize(value, indent)
+    indent = indent or ""
+    local value_type = type(value)
+    if value_type == "string" then return string.format("%q", value) end
+    if value_type == "number" or value_type == "boolean" then return tostring(value) end
+    if value_type ~= "table" then return "nil" end
+    local lines = {"{"}
+    for key, item in pairs(value) do
+        local key_text = type(key) == "string" and string.format("[%q]", key) or ("[" .. tostring(key) .. "]")
+        table.insert(lines, indent .. "    " .. key_text .. " = " .. lua_serialize(item, indent .. "    ") .. ",")
+    end
+    table.insert(lines, indent .. "}")
+    return table.concat(lines, "\n")
 end
 
 local function GetFiles()
+    local ok, files = pcall(listfiles, "")
+    if not ok or type(files) ~= "table" then return {} end
     local out = {}
-    for name in pairs(read_remote_index()) do table.insert(out, name) end
+    for _, file in ipairs(files) do
+        local base = tostring(file):match("[^\\/]+$")
+        if base and base:sub(-4) == ".lua" then
+            table.insert(out, base:sub(1, -5))
+        end
+    end
     table.sort(out)
     return out
 end
 
 local function UpdateFile(file_name)
-    assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
-    assert(not file_name:find("[\\/]"), "invalid configuration name")
-    assert(not file_name:find("%.%.", 1, true), "invalid configuration name")
-    local payload = HttpService:JSONEncode({Version = ConfigVersion, PlaceId = tostring(game.PlaceId), Settings = SilentAimSettings})
-    local response = HttpService:JSONDecode(http_post_json("https://paste.myst.rs/api/v3/pastes", {
-        title = file_name,
-        expiresIn = "never",
-        anonymous = true,
-        private = false,
-        pasties = {{title = file_name, content = payload, language = "json"}}
-    })
-    assert(type(response) == "table" and type(response.id) == "string", "Remote paste service rejected the request")
-    local url = "https://paste.myst.rs/" .. response.id
-    local index = read_remote_index()
-    index[file_name] = {url = url, id = response.id, updated = os.time()}
-    write_remote_index(index)
-    return url
+    local path = config_path(file_name)
+    local payload = {Version = ConfigVersion, PlaceId = tostring(game.PlaceId), Settings = SilentAimSettings}
+    writefile(path, "return " .. lua_serialize(payload) .. "\n")
+    return path
 end
 
-local function LoadFile(file_name_or_url)
-    local index = read_remote_index()
-    local url = file_name_or_url:match("^https?://") and file_name_or_url or (index[file_name_or_url] and index[file_name_or_url].url)
-    assert(type(url) == "string" and url ~= "", "configuration link is missing")
-    local id = url:match("paste%.myst%.rs/([^/?#]+)") or url
-    assert(id and id ~= "", "invalid remote configuration URL")
-    local remote = HttpService:JSONDecode(http_get("https://paste.myst.rs/api/v3/pastes/" .. id))
-    assert(type(remote) == "table" and type(remote.pasties) == "table" and remote.pasties[1], "remote configuration content is missing")
-    local decoded = HttpService:JSONDecode(remote.pasties[1].content)
+local function LoadFile(file_name)
+    local path = config_path(file_name)
+    assert(isfile(path), "configuration does not exist: " .. path)
+    local chunk, compile_error = loadstring(readfile(path))
+    assert(chunk, "configuration compile error: " .. tostring(compile_error))
+    local decoded = chunk()
     assert(type(decoded) == "table", "configuration root must be a table")
     local incoming = decoded.Settings or decoded
     assert(type(incoming) == "table", "configuration settings are missing")
@@ -932,7 +944,7 @@ local ConfigSub = add_subtab(Config, "Files")
 local ConfigGroup = ConfigSub:AddGroup("Configuration")
 local config_input = ConfigGroup:AddTextbox({Name = "File name", Placeholder = "File name here", Flag = "CreateConfigTextBox", Callback = function(value) FileToSave = value end})
 Options.CreateConfigTextBox = bind_control(Options, "CreateConfigTextBox", config_input, "")
-ConfigGroup:AddButton({Name = "Create Remote Configuration", Callback = function()
+ConfigGroup:AddButton({Name = "Create Workspace Configuration", Callback = function()
     if FileToSave ~= "" then
         local ok, err = pcall(UpdateFile, FileToSave)
         if not ok then warn("[Config] save failed: " .. tostring(err)) end
@@ -940,7 +952,7 @@ ConfigGroup:AddButton({Name = "Create Remote Configuration", Callback = function
 end})
 local save_dropdown = ConfigGroup:AddDropdown({Name = "Save configuration", Items = GetFiles(), Flag = "SaveConfigurationDropdown", Callback = function(value) Options.SaveConfigurationDropdown.Value = value end})
 Options.SaveConfigurationDropdown = bind_control(Options, "SaveConfigurationDropdown", save_dropdown, nil)
-ConfigGroup:AddButton({Name = "Save Selected Remote", Callback = function()
+ConfigGroup:AddButton({Name = "Save Selected Workspace Config", Callback = function()
     local name = Options.SaveConfigurationDropdown.Value
     if name then
         local ok, err = pcall(UpdateFile, name)
@@ -949,7 +961,7 @@ ConfigGroup:AddButton({Name = "Save Selected Remote", Callback = function()
 end})
 local load_dropdown = ConfigGroup:AddDropdown({Name = "Load configuration", Items = GetFiles(), Flag = "LoadConfigurationDropdown", Callback = function(value) Options.LoadConfigurationDropdown.Value = value end})
 Options.LoadConfigurationDropdown = bind_control(Options, "LoadConfigurationDropdown", load_dropdown, nil)
-ConfigGroup:AddButton({Name = "Refresh Remote Links", Callback = function()
+ConfigGroup:AddButton({Name = "Refresh Workspace Configs", Callback = function()
     local files = GetFiles()
     if save_dropdown.SetValues then save_dropdown:SetValues(files) end
     if load_dropdown.SetValues then load_dropdown:SetValues(files) end
@@ -1002,21 +1014,21 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
 end})
 
 local ConfigBrowser = add_subtab(Config, "Browser")
-local BrowserGroup = ConfigBrowser:AddGroup("Remote Config Browser", Library.Icons.user)
-BrowserGroup:AddLabel("The workspace stores links only; configuration bodies remain remote.")
+local BrowserGroup = ConfigBrowser:AddGroup("Workspace Config Browser", Library.Icons.user)
+BrowserGroup:AddLabel("Configurations are plain .lua files in the executor workspace root.")
 local BrowserUrl = ""
-local browser_url = BrowserGroup:AddTextbox({Name = "Remote URL", Placeholder = "https://paste.myst.rs/...", Flag = "RemoteConfigUrl", Callback = function(value) BrowserUrl = value end})
-Options.RemoteConfigUrl = bind_control(Options, "RemoteConfigUrl", browser_url, "")
-local browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Links", Items = GetFiles(), Flag = "RemoteSavedLink", Callback = function(value) Options.RemoteSavedLink.Value = value end})
-Options.RemoteSavedLink = bind_control(Options, "RemoteSavedLink", browser_dropdown, nil)
+local browser_url = BrowserGroup:AddTextbox({Name = "Config name", Placeholder = "config name", Flag = "LocalConfigName", Callback = function(value) BrowserUrl = value end})
+Options.LocalConfigName = bind_control(Options, "LocalConfigName", browser_url, "")
+local browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Configs", Items = GetFiles(), Flag = "WorkspaceSavedConfig", Callback = function(value) Options.WorkspaceSavedConfig.Value = value end})
+Options.WorkspaceSavedConfig = bind_control(Options, "WorkspaceSavedConfig", browser_dropdown, nil)
 BrowserGroup:AddButton({Name = "Refresh Saved Links", Callback = function()
     local files = GetFiles()
     if save_dropdown.SetValues then save_dropdown:SetValues(files) end
     if load_dropdown.SetValues then load_dropdown:SetValues(files) end
     if browser_dropdown.SetValues then browser_dropdown:SetValues(files) end
 end})
-BrowserGroup:AddButton({Name = "Load URL / Selected Link", Callback = function()
-    local target = BrowserUrl ~= "" and BrowserUrl or Options.RemoteSavedLink.Value
+BrowserGroup:AddButton({Name = "Load Name / Selected Config", Callback = function()
+    local target = BrowserUrl ~= "" and BrowserUrl or Options.WorkspaceSavedConfig.Value
     if target then
         local ok, err = pcall(LoadFile, target)
         if not ok then warn("[Config Browser] load failed: " .. tostring(err)) end
