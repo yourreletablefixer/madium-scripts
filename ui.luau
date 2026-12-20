@@ -203,6 +203,94 @@ function Library:CreateWindow(cfg)
         Tween(blur, 0.25, { Size = main.Visible and (cfg.Blur or 12) or 0 })
     end)
     Window.MobileToggle = mobile_toggle
+        
+      -- Mobile feature toggle API
+    local mobile_toggle_count = 0
+
+    local mobile_toggle_stack = New("Frame", {
+        Name = "MobileFeatureToggles",
+        Size = UDim2.fromOffset(116, 0),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -12, 0.5, 0),
+        BackgroundTransparency = 1,
+        Visible = UserInputService.TouchEnabled,
+        ZIndex = 2500,
+        Parent = gui,
+    })
+
+    New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 6),
+        Parent = mobile_toggle_stack,
+    })
+
+    function Window:AddMobileToggle(o)
+        assert(type(o) == "table" and type(o.Name) == "string")
+        assert(type(o.Get) == "function" and type(o.Set) == "function")
+
+        mobile_toggle_count += 1
+
+        local button = New("TextButton", {
+            Name = "Mobile_" .. o.Name:gsub("%W", ""),
+            Size = UDim2.fromOffset(116, 38),
+            BackgroundColor3 = Theme.FrameInactive,
+            TextColor3 = Theme.TextDisabled,
+            TextSize = 12,
+            Font = Theme.FontBold,
+            AutoButtonColor = false,
+            LayoutOrder = mobile_toggle_count,
+            ZIndex = 2501,
+            Parent = mobile_toggle_stack,
+        }, {
+            Corner(6),
+            Stroke(Theme.Accent, 0.25),
+        })
+
+        mobile_toggle_stack.Size = UDim2.fromOffset(
+            116,
+            mobile_toggle_count * 38 + (mobile_toggle_count - 1) * 6
+        )
+
+        local function refresh()
+            local ok, enabled = pcall(o.Get)
+            enabled = ok and enabled == true
+
+            button.Text = (enabled and "[ ON ]  " or "[ OFF ]  ") .. o.Name
+            button.BackgroundColor3 = enabled
+                and Theme.FrameActive
+                or Theme.FrameInactive
+            button.TextColor3 = enabled
+                and Theme.Accent
+                or Theme.TextDisabled
+        end
+
+        button.Activated:Connect(function()
+            local ok, enabled = pcall(o.Get)
+            if not ok then
+                warn("[MobileToggle] Failed to read " .. o.Name)
+                return
+            end
+
+            local success, err = pcall(o.Set, not (enabled == true))
+            if not success then
+                warn("[MobileToggle] " .. o.Name .. ": " .. tostring(err))
+            end
+
+            refresh()
+        end)
+
+        task.spawn(function()
+            while button.Parent do
+                refresh()
+                task.wait(0.2)
+            end
+        end)
+
+        refresh()
+        return button
+    end
 
     local tooltip = New("Frame", {
         Name = "FeatureTooltip",
