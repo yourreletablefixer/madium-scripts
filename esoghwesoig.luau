@@ -13,7 +13,6 @@ local SilentAimSettings = {
     ClassName = "daux.cc @hijohnruben",
     ToggleKey = "RightAlt",
 
-    AimMode = "Legit",
     LegitEnabled = true,
     RageEnabled = false,
     LegitActivation = "Right Mouse",
@@ -36,12 +35,13 @@ local SilentAimSettings = {
     TriggerBotDelay = 0,
     TriggerBotHitChance = 100,
     TriggerBotSeed = 1337,
-    TriggerFreezeEnabled = false,
-    TriggerFreezeFrames = 1,
+    TriggerShotSilentAim = true,
+    TriggerShotDuration = 0.12,
     TriggerMaxDistance = 2000,
     TriggerFOV = 35,
     TriggerTargetPart = "Head",
     TriggerVisibleCheck = true,
+    TriggerTeamCheck = false,
     HitSoundEnabled = true,
     HitSoundVolume = 0.65,
     FovEnabled = false,
@@ -189,6 +189,36 @@ local FindFirstChild = game.FindFirstChild
 local RenderStepped = RunService.RenderStepped
 local GuiInset = GuiService.GetGuiInset
 local GetMouseLocation = UserInputService.GetMouseLocation
+
+local InitialViewport = Camera and Camera.ViewportSize or Vector2.new(0, 0)
+local LastPointerPosition = Vector2.new(InitialViewport.X / 2, InitialViewport.Y / 2)
+local TouchAimHeld = false
+
+local function update_pointer_position(input)
+    if input and input.Position then
+        LastPointerPosition = Vector2.new(input.Position.X, input.Position.Y)
+    end
+end
+
+UserInputService.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    then
+        update_pointer_position(input)
+    end
+end)
+
+UserInputService.TouchStarted:Connect(function(input, processed)
+    update_pointer_position(input)
+    if not processed then
+        TouchAimHeld = true
+    end
+end)
+
+UserInputService.TouchEnded:Connect(function(input)
+    update_pointer_position(input)
+    TouchAimHeld = false
+end)
 
 local resume = coroutine.resume 
 local create = coroutine.create
@@ -341,9 +371,9 @@ local function getDirection(Origin, Position)
     return (Position - Origin).Unit * 1000
 end
 
-local function getPredictedTargetPosition(HitPart)
+local function getPredictedTargetPosition(HitPart, mode)
     if not HitPart or not HitPart.Position then return nil end
-    local PredictionEnabled = SilentAimSettings.AimMode == "Rage"
+    local PredictionEnabled = mode == "Rage"
         and SilentAimSettings.RagePrediction
     if not PredictionEnabled then
         return HitPart.Position
@@ -356,6 +386,13 @@ local TriggerRandom = Random.new(SilentAimSettings.TriggerBotSeed)
 local LastTriggerTime = 0
 local LastTriggeredPlayer
 local LastTriggeredAt = 0
+local TriggerShot = {
+    Active = false,
+    Player = nil,
+    Part = nil,
+    ExpiresAt = 0,
+    Token = 0,
+}
 local HitSound
 local LookCollideSaved = {}
 local PlayerOffsetPrevious = {}
@@ -492,17 +529,54 @@ local function pressMouseOne()
     return false
 end
 
-local function freezeTargetOneFrame(root)
-    if not root or not root:IsA("BasePart") then return end
-    local previousAnchored = root.Anchored
-    root.Anchored = true
-    task.defer(function()
-        local frames = math.max(1, math.floor(SilentAimSettings.TriggerFreezeFrames or 1))
-        for _ = 1, frames do
-            RenderStepped:Wait()
+local function pressPrimary()
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        local touch_fn = touch_tap or tap
+        if type(touch_fn) == "function" then
+            local ok = pcall(touch_fn, LastPointerPosition.X, LastPointerPosition.Y)
+            if ok then return true end
         end
-        if root and root.Parent then
-            root.Anchored = previousAnchored
+    end
+    return pressMouseOne()
+end
+
+local function is_trigger_shot_valid()
+    if not TriggerShot.Active or tick() >= TriggerShot.ExpiresAt then
+        return false
+    end
+    local player, part = TriggerShot.Player, TriggerShot.Part
+    local character = player and player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    return player ~= nil
+        and part ~= nil
+        and part.Parent ~= nil
+        and character ~= nil
+        and humanoid ~= nil
+        and humanoid.Health > 0
+end
+
+local function get_trigger_shot_target()
+    return is_trigger_shot_valid() and TriggerShot.Part or nil
+end
+
+local function begin_trigger_shot(player, part)
+    if not SilentAimSettings.TriggerShotSilentAim or not player or not part then
+        return
+    end
+
+    TriggerShot.Token += 1
+    local token = TriggerShot.Token
+    TriggerShot.Active = true
+    TriggerShot.Player = player
+    TriggerShot.Part = part
+    TriggerShot.ExpiresAt = tick() + math.clamp(SilentAimSettings.TriggerShotDuration or 0.12, 0.03, 0.5)
+
+    task.delay(math.clamp(SilentAimSettings.TriggerShotDuration or 0.12, 0.03, 0.5), function()
+        if TriggerShot.Token == token then
+            TriggerShot.Active = false
+            TriggerShot.Player = nil
+            TriggerShot.Part = nil
+            TriggerShot.ExpiresAt = 0
         end
     end)
 end
@@ -591,18 +665,22 @@ local function applyPlayerOffsets()
 end
 
 local function getMousePosition()
-    return GetMouseLocation(UserInputService)
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        return LastPointerPosition
+    end
+    local ok, position = pcall(GetMouseLocation, UserInputService)
+    return ok and position or LastPointerPosition
 end
 
-local function IsPlayerVisible(Player)
+local function IsPlayerVisible(Player, mode, target_part_name)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
     
     if not (PlayerCharacter and LocalPlayerCharacter) then return false end 
     
-    local TargetPartName = SilentAimSettings.AimMode == "Rage"
-        and SilentAimSettings.RageTargetPart
-        or SilentAimSettings.LegitTargetPart
+    mode = mode == "Rage" and "Rage" or "Legit"
+    local TargetPartName = target_part_name
+        or (mode == "Rage" and SilentAimSettings.RageTargetPart or SilentAimSettings.LegitTargetPart)
     local PlayerRoot = FindFirstChild(PlayerCharacter, TargetPartName) or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
     
     if not PlayerRoot then return end 
@@ -613,12 +691,23 @@ local function IsPlayerVisible(Player)
     return ((ObscuringObjects == 0 and true) or (ObscuringObjects > 0 and false))
 end
 
-local function getClosestPlayer()
-    local IsRage = SilentAimSettings.AimMode == "Rage"
-    local TargetPartName = IsRage and SilentAimSettings.RageTargetPart or SilentAimSettings.LegitTargetPart
-    local TeamCheck = IsRage and SilentAimSettings.RageTeamCheck or SilentAimSettings.LegitTeamCheck
-    local VisibleCheck = IsRage and SilentAimSettings.RageVisibleCheck or SilentAimSettings.LegitVisibleCheck
-    local FOVRadius = IsRage and SilentAimSettings.RageFOV or SilentAimSettings.LegitFOV
+local function getClosestPlayer(mode)
+    mode = mode == "Rage" and "Rage" or "Legit"
+
+    -- Do not use `condition and value_a or value_b` for booleans here:
+    -- when a Rage setting is false, Lua falls through to the Legit setting.
+    local TargetPartName, TeamCheck, VisibleCheck, FOVRadius
+    if mode == "Rage" then
+        TargetPartName = SilentAimSettings.RageTargetPart
+        TeamCheck = SilentAimSettings.RageTeamCheck
+        VisibleCheck = SilentAimSettings.RageVisibleCheck
+        FOVRadius = SilentAimSettings.RageFOV
+    else
+        TargetPartName = SilentAimSettings.LegitTargetPart
+        TeamCheck = SilentAimSettings.LegitTeamCheck
+        VisibleCheck = SilentAimSettings.LegitVisibleCheck
+        FOVRadius = SilentAimSettings.LegitFOV
+    end
     if not TargetPartName then return end
     local Closest
     local DistanceToMouse
@@ -629,7 +718,7 @@ local function getClosestPlayer()
         local Character = Player.Character
         if not Character then continue end
         
-        if VisibleCheck and not IsPlayerVisible(Player) then continue end
+        if VisibleCheck and not IsPlayerVisible(Player, mode, TargetPartName) then continue end
 
         local HumanoidRootPart = FindFirstChild(Character, "HumanoidRootPart")
         local Humanoid = FindFirstChild(Character, "Humanoid")
@@ -652,7 +741,7 @@ local function getTriggerTarget()
     local closest_player, closest_part, closest_distance
     local target_name = SilentAimSettings.TriggerTargetPart or "Head"
     for _, player in ipairs(GetPlayers(Players)) do
-        if player ~= LocalPlayer and (not SilentAimSettings.LegitTeamCheck or player.Team ~= LocalPlayer.Team) then
+        if player ~= LocalPlayer and (not SilentAimSettings.TriggerTeamCheck or player.Team ~= LocalPlayer.Team) then
             local character = player.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -662,7 +751,8 @@ local function getTriggerTarget()
                 local screen_position = Vector2.new(screen.X, screen.Y)
                 local distance = (screen_position - mouse_position).Magnitude
                 local world_distance = (Camera.CFrame.Position - root.Position).Magnitude
-                local visible = not SilentAimSettings.TriggerVisibleCheck or IsPlayerVisible(player)
+                local visible = not SilentAimSettings.TriggerVisibleCheck
+                    or IsPlayerVisible(player, "Legit", target_name)
                 if on_screen and screen.Z > 0 and visible
                     and distance <= (SilentAimSettings.TriggerFOV or 35)
                     and world_distance <= (SilentAimSettings.TriggerMaxDistance or 2000)
@@ -707,29 +797,28 @@ local legit_enabled
 local rage_enabled
 
 local function set_aim_enabled(mode, value)
+    -- Legit and Rage are independent switches. Enabling either must not
+    -- mutate the other mode's setting or UI control.
     value = value == true
     if mode == "Legit" then
         SilentAimSettings.LegitEnabled = value
-        if value then
-            SilentAimSettings.RageEnabled = false
-            SilentAimSettings.AimMode = "Legit"
-            if Toggles.RageEnabled then Toggles.RageEnabled.Value = false end
-            if rage_enabled and rage_enabled.Set then rage_enabled:Set(false) end
-        end
+        if Toggles.LegitEnabled then Toggles.LegitEnabled.Value = value end
     elseif mode == "Rage" then
         SilentAimSettings.RageEnabled = value
-        if value then
-            SilentAimSettings.LegitEnabled = false
-            SilentAimSettings.AimMode = "Rage"
-            if Toggles.LegitEnabled then Toggles.LegitEnabled.Value = false end
-            if legit_enabled and legit_enabled.Set then legit_enabled:Set(false) end
-        end
+        if Toggles.RageEnabled then Toggles.RageEnabled.Value = value end
     end
 end
 
 local function is_aim_active()
-    return (SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled)
-        or (SilentAimSettings.AimMode == "Rage" and SilentAimSettings.RageEnabled)
+    return SilentAimSettings.LegitEnabled == true or SilentAimSettings.RageEnabled == true
+end
+
+local function legit_active()
+    return SilentAimSettings.LegitEnabled == true
+end
+
+local function rage_active()
+    return SilentAimSettings.RageEnabled == true
 end
 
 local LegitTab = Window:AddTab("Legit", Library.Icons.mouse)
@@ -742,7 +831,7 @@ Toggles.LegitEnabled = bind_control(Toggles, "LegitEnabled", legit_enabled, Sile
 LegitAim:AddKeybind({Name = "Legit key", Default = Enum.KeyCode.LeftControl, Flag = "LegitEnabledKey", Callback = function()
     Toggles.LegitEnabled:SetValue(not Toggles.LegitEnabled.Value)
 end})
-LegitAim:AddDropdown({Name = "Activation", Items = {"Always", "Right Mouse", "Left Mouse"}, Default = SilentAimSettings.LegitActivation, Flag = "LegitActivation", Callback = function(value)
+LegitAim:AddDropdown({Name = "Activation", Items = {"Always", "Right Mouse", "Left Mouse", "Touch"}, Default = SilentAimSettings.LegitActivation, Flag = "LegitActivation", Callback = function(value)
     SilentAimSettings.LegitActivation = value
 end})
 LegitAim:AddDropdown({Name = "Legit Target Part", Items = {"Head", "HumanoidRootPart", "Random"}, Default = SilentAimSettings.LegitTargetPart, Flag = "LegitTargetPart", Callback = function(value)
@@ -769,6 +858,7 @@ end})
 
 local LegitTrigger = Legit:AddGroup("TriggerBot", Library.Icons.crosshairs)
 local trigger_enabled = LegitTrigger:AddCheckbox({Name = "TriggerBot Enabled", Default = SilentAimSettings.TriggerBotEnabled, Flag = "TriggerBotEnabled", Callback = function(value)
+    if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled.Value = value end
     SilentAimSettings.TriggerBotEnabled = value
 end})
 Toggles.TriggerBotEnabled = bind_control(Toggles, "TriggerBotEnabled", trigger_enabled, SilentAimSettings.TriggerBotEnabled)
@@ -803,10 +893,19 @@ local trigger_visible = LegitTrigger:AddCheckbox({Name = "Trigger Visible Check"
     SilentAimSettings.TriggerVisibleCheck = value
 end})
 Toggles.TriggerVisibleCheck = bind_control(Toggles, "TriggerVisibleCheck", trigger_visible, SilentAimSettings.TriggerVisibleCheck)
-local trigger_freeze = LegitTrigger:AddCheckbox({Name = "Freeze Target 1 Frame", Default = SilentAimSettings.TriggerFreezeEnabled, Flag = "TriggerFreezeEnabled", Callback = function(value)
-    SilentAimSettings.TriggerFreezeEnabled = value
+local trigger_team = LegitTrigger:AddCheckbox({Name = "Trigger Team Check", Description = "Ignore players on your team; independent from Legitbot and Ragebot team checks.", Default = SilentAimSettings.TriggerTeamCheck, Flag = "TriggerTeamCheck", Callback = function(value)
+    SilentAimSettings.TriggerTeamCheck = value
 end})
-Toggles.TriggerFreezeEnabled = bind_control(Toggles, "TriggerFreezeEnabled", trigger_freeze, SilentAimSettings.TriggerFreezeEnabled)
+Toggles.TriggerTeamCheck = bind_control(Toggles, "TriggerTeamCheck", trigger_team, SilentAimSettings.TriggerTeamCheck)
+local trigger_shot_silent = LegitTrigger:AddCheckbox({Name = "Silent Aim During Shot", Description = "Temporarily redirects only the fired shot to the validated trigger target.", Default = SilentAimSettings.TriggerShotSilentAim, Flag = "TriggerShotSilentAim", Callback = function(value)
+    if Toggles.TriggerShotSilentAim then Toggles.TriggerShotSilentAim.Value = value end
+    SilentAimSettings.TriggerShotSilentAim = value
+end})
+Toggles.TriggerShotSilentAim = bind_control(Toggles, "TriggerShotSilentAim", trigger_shot_silent, SilentAimSettings.TriggerShotSilentAim)
+local trigger_shot_duration = LegitTrigger:AddSlider({Name = "Shot Aim Duration (s)", Description = "How long the temporary silent-aim window stays active after a trigger shot.", Min = 0.03, Max = 0.5, Default = SilentAimSettings.TriggerShotDuration, Decimals = 2, Flag = "TriggerShotDuration", Callback = function(value)
+    SilentAimSettings.TriggerShotDuration = value
+end})
+Options.TriggerShotDuration = bind_control(Options, "TriggerShotDuration", trigger_shot_duration, SilentAimSettings.TriggerShotDuration)
 local hitsound_toggle = LegitTrigger:AddCheckbox({Name = "Hit Sound", Default = SilentAimSettings.HitSoundEnabled, Flag = "HitSoundEnabled", Callback = function(value)
     SilentAimSettings.HitSoundEnabled = value
 end})
@@ -974,7 +1073,7 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
-        if Toggles.TriggerFreezeEnabled then Toggles.TriggerFreezeEnabled:SetValue(SilentAimSettings.TriggerFreezeEnabled) end
+        if Toggles.TriggerShotSilentAim then Toggles.TriggerShotSilentAim:SetValue(SilentAimSettings.TriggerShotSilentAim) end
         if Toggles.LookCollideEnabled then Toggles.LookCollideEnabled:SetValue(SilentAimSettings.LookCollideEnabled) end
         if Toggles.RageOffsetEnabled then Toggles.RageOffsetEnabled:SetValue(SilentAimSettings.RageOffsetEnabled) end
         if Toggles.RageOffsetTeamCheck then Toggles.RageOffsetTeamCheck:SetValue(SilentAimSettings.RageOffsetTeamCheck) end
@@ -996,6 +1095,7 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Options.TriggerBotSeed then Options.TriggerBotSeed:SetValue(SilentAimSettings.TriggerBotSeed) end
         if Options.TriggerMaxDistance then Options.TriggerMaxDistance:SetValue(SilentAimSettings.TriggerMaxDistance) end
         if Options.TriggerFOV then Options.TriggerFOV:SetValue(SilentAimSettings.TriggerFOV) end
+        if Options.TriggerShotDuration then Options.TriggerShotDuration:SetValue(SilentAimSettings.TriggerShotDuration) end
         if Options.HitSoundVolume then Options.HitSoundVolume:SetValue(SilentAimSettings.HitSoundVolume) end
         if Toggles.TriggerVisibleCheck then Toggles.TriggerVisibleCheck:SetValue(SilentAimSettings.TriggerVisibleCheck) end
         if Toggles.HitSoundEnabled then Toggles.HitSoundEnabled:SetValue(SilentAimSettings.HitSoundEnabled) end
@@ -1701,11 +1801,7 @@ resume(create(function()
             restoreFov()
         end
         applyWorldVisuals()
-        if SilentAimSettings.AimMode == "Legit"
-            and SilentAimSettings.LegitEnabled
-            and Toggles.TriggerBotEnabled
-            and Toggles.TriggerBotEnabled.Value
-        then
+        if SilentAimSettings.TriggerBotEnabled then
             local trigger_player, trigger_part = getTriggerTarget()
             if trigger_player and trigger_part then
                 local now = tick()
@@ -1714,8 +1810,8 @@ resume(create(function()
                 if (now - LastTriggerTime) >= delay_seconds
                     and (TriggerRandom:NextNumber() * 100) <= hit_chance
                 then
-                    if SilentAimSettings.TriggerFreezeEnabled then freezeTargetOneFrame(trigger_part) end
-                    if pressMouseOne() then
+                    begin_trigger_shot(trigger_player, trigger_part)
+                    if pressPrimary() then
                         LastTriggeredPlayer = trigger_player
                         LastTriggeredAt = now
                         LastTriggerTime = now
@@ -1730,10 +1826,8 @@ resume(create(function()
             restoreLookCollide()
         end
 
-        if is_aim_active()
-            and SilentAimSettings.AimMode == "Rage"
-        then
-            if SilentAimSettings.RageEnabled and SilentAimSettings.RageOffsetEnabled then
+        if rage_active() then
+            if SilentAimSettings.RageOffsetEnabled then
                 applyPlayerOffsets()
             else
                 restorePlayerOffsets()
@@ -1743,14 +1837,19 @@ resume(create(function()
             restorePlayerOffsets()
         end
 
-        if is_aim_active() and SilentAimSettings.AimMode == "Legit" and SilentAimSettings.LegitEnabled then
+        if legit_active() then
             local Activation = SilentAimSettings.LegitActivation
+            local MobileActivation = TouchAimHeld
+                and UserInputService.TouchEnabled
+                and not UserInputService.MouseEnabled
             local Activated = Activation == "Always"
                 or (Activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
                 or (Activation == "Left Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+                or (Activation == "Touch" and TouchAimHeld)
+                or MobileActivation
 
             if Activated then
-                local HitPart = getClosestPlayer()
+                local HitPart = getClosestPlayer("Legit")
                 if HitPart then
                     local TargetPosition = HitPart.Position
                     if SilentAimSettings.LegitPrediction then
@@ -1763,9 +1862,11 @@ resume(create(function()
             end
         end
 
-        if Toggles.MousePosition.Value and is_aim_active() then
-            if getClosestPlayer() then 
-                local Root = getClosestPlayer().Parent.PrimaryPart or getClosestPlayer()
+        if SilentAimSettings.ShowSilentAimTarget and is_aim_active() then
+            local current_mode = rage_active() and "Rage" or "Legit"
+            local current_target = getClosestPlayer(current_mode)
+            if current_target then
+                local Root = current_target.Parent.PrimaryPart or current_target
                 local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position);
                 -- using PrimaryPart instead because if your Target Part is "Random" it will flicker the square between the Target's Head and HumanoidRootPart (its annoying)
                 
@@ -1777,10 +1878,12 @@ resume(create(function()
             end
         end
         
-        if Toggles.Visible.Value then 
-            fov_circle.Visible = Toggles.Visible.Value
+        if SilentAimSettings.FOVVisible then 
+            fov_circle.Visible = true
             fov_circle.Color = Options.Color.Value
             fov_circle.Position = getMousePosition()
+        else
+            fov_circle.Visible = false
         end
     end)
 end))
@@ -1792,57 +1895,58 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Arguments = {...}
     local self = Arguments[1]
     local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local RageActive = is_aim_active()
-        and SilentAimSettings.AimMode == "Rage"
-        and SilentAimSettings.RageEnabled
-    if RageActive and self == workspace and not checkcaller() and chance == true then
-        local SelectedMethod = SilentAimSettings.RageSilentAimMethod
-        if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
+    local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
+    local RageActive = rage_active()
+    if (ShotActive or RageActive) and self == workspace and not checkcaller()
+        and (ShotActive or chance == true)
+    then
+        local SelectedMethod = RageActive and SilentAimSettings.RageSilentAimMethod or Method
+        if Method == "FindPartOnRayWithIgnoreList" and (ShotActive or SelectedMethod == Method) then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
                 local A_Ray = Arguments[2]
 
-                local HitPart = getClosestPlayer()
+                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
                 if HitPart then
                     local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart))
+                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
                     Arguments[2] = Ray.new(Origin, Direction)
 
                     return oldNamecall(unpack(Arguments))
                 end
             end
-        elseif Method == "FindPartOnRayWithWhitelist" and SelectedMethod == Method then
+        elseif Method == "FindPartOnRayWithWhitelist" and (ShotActive or SelectedMethod == Method) then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
                 local A_Ray = Arguments[2]
 
-                local HitPart = getClosestPlayer()
+                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
                 if HitPart then
                     local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart))
+                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
                     Arguments[2] = Ray.new(Origin, Direction)
 
                     return oldNamecall(unpack(Arguments))
                 end
             end
-        elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and SelectedMethod:lower() == Method:lower() then
+        elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and (ShotActive or SelectedMethod:lower() == Method:lower()) then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
                 local A_Ray = Arguments[2]
 
-                local HitPart = getClosestPlayer()
+                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
                 if HitPart then
                     local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart))
+                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
                     Arguments[2] = Ray.new(Origin, Direction)
 
                     return oldNamecall(unpack(Arguments))
                 end
             end
-        elseif Method == "Raycast" and SelectedMethod == Method then
+        elseif Method == "Raycast" and (ShotActive or SelectedMethod == Method) then
             if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
                 local A_Origin = Arguments[2]
 
-                local HitPart = getClosestPlayer()
+                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
                 if HitPart then
-                    Arguments[3] = getDirection(A_Origin, getPredictedTargetPosition(HitPart))
+                    Arguments[3] = getDirection(A_Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
 
                     return oldNamecall(unpack(Arguments))
                 end
@@ -1854,20 +1958,20 @@ end))
 
 local oldIndex = nil 
 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
+    local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
+    local MouseAimActive = rage_active()
+        and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
     if self == Mouse
         and not checkcaller()
-        and is_aim_active()
-        and SilentAimSettings.AimMode == "Rage"
-        and SilentAimSettings.RageEnabled
-        and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
-        and getClosestPlayer()
+        and (ShotActive or MouseAimActive)
     then
-        local HitPart = getClosestPlayer()
+        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+        if not HitPart then return oldIndex(self, Index) end
          
         if Index == "Target" or Index == "target" then 
             return HitPart
         elseif Index == "Hit" or Index == "hit" then 
-            local PredictedPosition = getPredictedTargetPosition(HitPart)
+            local PredictedPosition = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
             return PredictedPosition and CFrame.new(PredictedPosition) or HitPart.CFrame
         elseif Index == "X" or Index == "x" then 
             return self.X 
