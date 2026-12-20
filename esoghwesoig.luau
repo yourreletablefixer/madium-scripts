@@ -8,24 +8,28 @@ if not syn or not env.protectgui then
     env.protectgui = function() end
 end
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
-local UserInputService = game:GetService("UserInputService")
-local HttpService = game:GetService("HttpService")
-local Lighting = game:GetService("Lighting")
-local SoundService = game:GetService("SoundService")
-
-local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
-local Camera = workspace.CurrentCamera
-
+--// Import Silent Aim settings from simplesilentaim and merge with esoghwesoig
 local SilentAimSettings = {
     Enabled = false,
 
-    ClassName = "daux.cc @hijohnruben",
+    ClassName = "Universal Silent Aim - Averiias, Stefanuk12, xaxa",
     ToggleKey = "RightAlt",
 
+    --// Core aim settings (from simplesilentaim)
+    TeamCheck = false,
+    VisibleCheck = false,
+    TargetPart = "HumanoidRootPart",
+    SilentAimMethod = "Raycast",
+
+    FOVRadius = 130,
+    FOVVisible = false,
+    ShowSilentAimTarget = false,
+
+    MouseHitPrediction = false,
+    MouseHitPredictionAmount = 0.165,
+    HitChance = 100,
+
+    --// esoghwesoig aim settings (merged)
     LegitEnabled = true,
     RageEnabled = false,
     LegitActivation = "Right Mouse",
@@ -87,39 +91,62 @@ local SilentAimSettings = {
     RageOffsetZ = 0,
     RageOffsetTeamCheck = false,
 
-    TeamCheck = false,
-    VisibleCheck = false,
-    TargetPart = "HumanoidRootPart",
-    SilentAimMethod = "Raycast",
-
-    FOVRadius = 130,
-    FOVVisible = false,
-    ShowSilentAimTarget = false,
-
-    MouseHitPrediction = false,
-    MouseHitPredictionAmount = 0.165,
-    HitChance = 100,
-
-    -- Movement
+    --// Movement
     Bhop = false,
     InfiniteJump = false,
     SpeedHack = false,
     SpeedMultiplier = 5,
+        NoFallDamage = false,
+        AntiKnockback = false,
 
-    -- Visuals
+    --// Visuals
     NightMode = false,
     Skybox = "Default",
     Watermark = true,
     KeybindList = true,
 
-    -- EQR Integration Flags
+    --// EQR Integration Flags
     AutoDoors = false,
     UnlockDoors = false,
     NoFailLockpick = false,
     AutoPickupMoney = false,
+
+        --// Additional Configurations
+        AutoSaveConfig = false,
+        AutoLoadLastConfig = false,
+        FPSUnlock = false,
+        RemoveVisualRecoil = false,
+        ThirdPerson = false,
+        ThirdPersonDistance = 10,
 }
 
+//// Merge with existing settings from env/_G
+local function mergeSettings()
+    for key, value in pairs(SilentAimSettings) do
+        if env.SilentAimSettings and env.SilentAimSettings[key] ~= nil then
+            SilentAimSettings[key] = env.SilentAimSettings[key]
+        end
+        if _G.SilentAimSettings and _G.SilentAimSettings[key] ~= nil then
+            SilentAimSettings[key] = _G.SilentAimSettings[key]
+        end
+    end
+end
+
+mergeSettings()
+
 env.SilentAimSettings = SilentAimSettings
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
 
 -- Aim state helpers
 local function set_aim_enabled(mode, value)
@@ -580,6 +607,8 @@ local function begin_trigger_shot(player, part)
     TriggerShot.Player = player
     TriggerShot.Part = part
     TriggerShot.ExpiresAt = os.clock() + duration
+    TriggerShot.SilentAimTicks = 0
+    TriggerShot.MaxSilentAimTicks = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100) / 10
 
     task.delay(duration, function()
         if TriggerShot.Token == token then
@@ -587,8 +616,50 @@ local function begin_trigger_shot(player, part)
             TriggerShot.Player = nil
             TriggerShot.Part = nil
             TriggerShot.ExpiresAt = 0
+            TriggerShot.SilentAimTicks = 0
         end
     end)
+end
+
+local function check_trigger_bot()
+    --// Trigger bot with silent aim integration
+    if not SilentAimSettings.TriggerBotEnabled then return end
+    if not is_aim_active() then return end
+    
+    local trigger_player, trigger_part = getTriggerTarget()
+    if not trigger_player or not trigger_part then return end
+    
+    local now = os.clock()
+    local delay_seconds = (SilentAimSettings.TriggerBotDelay or 0) / 1000
+    local hit_chance = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100)
+    
+    --// Check cooldown
+    if (now - LastTriggerTime) < delay_seconds then return end
+    
+    --// Check chance
+    if (TriggerRandom:NextNumber() * 100) > hit_chance then return end
+    
+    --// If silent aim is enabled, activate it for a few ticks
+    if SilentAimSettings.Enabled or SilentAimSettings.LegitEnabled or SilentAimSettings.RageEnabled then
+        --// Activate silent aim on target
+        local mode = rage_active() and "Rage" or "Legit"
+        local hit_part = getClosestPlayer(mode)
+        
+        if hit_part and hit_part.Parent then
+            --// Set trigger shot to persist
+            TriggerShot.Player = trigger_player
+            TriggerShot.Part = trigger_part
+            TriggerShot.Active = true
+            TriggerShot.ExpiresAt = now + 0.5 --// 0.5 second duration
+            
+            --// Fire if possible
+            if pressPrimary() then
+                LastTriggeredPlayer = trigger_player
+                LastTriggeredAt = now
+                LastTriggerTime = now
+            end
+        end
+    end
 end
 
 local function restoreLookCollide()
@@ -951,6 +1022,8 @@ MoveGroup:AddCheckbox({ Name = "Auto Bhop", Default = false, Callback = function
 MoveGroup:AddCheckbox({ Name = "Infinite Jump", Default = false, Callback = function(v) SilentAimSettings.InfiniteJump = v end })
 MoveGroup:AddCheckbox({ Name = "Speed Hack", Default = false, Callback = function(v) SilentAimSettings.SpeedHack = v end })
 MoveGroup:AddSlider({ Name = "Speed Multiplier", Min = 1, Max = 20, Default = 5, Callback = function(v) SilentAimSettings.SpeedMultiplier = v end })
+MoveGroup:AddCheckbox({ Name = "No Fall Damage", Default = false, Callback = function(v) SilentAimSettings.NoFallDamage = v end })
+MoveGroup:AddCheckbox({ Name = "Anti-Knockback", Default = false, Callback = function(v) SilentAimSettings.AntiKnockback = v end })
 
 -- Game Extras Tab
 local GameExtras = add_subtab(EQRTab, "The Streets")
@@ -1205,6 +1278,18 @@ end
 if ConfigGroup.AddButton then
     ConfigGroup:AddButton({ Name = "Save Config", Callback = function() pcall(UpdateFile, config_name, Library) end })
     ConfigGroup:AddButton({ Name = "Load Config", Callback = function() pcall(LoadFile, config_name, Library) end })
+end
+
+--// Additional configuration options
+if ConfigGroup.AddToggle then
+    ConfigGroup:AddToggle({ Name = "Auto-Save Config", Default = SilentAimSettings.AutoSaveConfig, Callback = function(v) SilentAimSettings.AutoSaveConfig = v end })
+    ConfigGroup:AddToggle({ Name = "Auto-Last Config", Default = SilentAimSettings.AutoLoadLastConfig, Callback = function(v) SilentAimSettings.AutoLoadLastConfig = v end })
+end
+
+--// Visual & Performance options
+if ConfigGroup.AddToggle then
+    ConfigGroup:AddToggle({ Name = "FPS Unlock", Default = SilentAimSettings.FPSUnlock, Callback = function(v) SilentAimSettings.FPSUnlock = v end })
+    ConfigGroup:AddToggle({ Name = "Remove Visual Recoil", Default = SilentAimSettings.RemoveVisualRecoil, Callback = function(v) SilentAimSettings.RemoveVisualRecoil = v end })
 end
 
 -- Bound checkbox helper
@@ -1630,6 +1715,9 @@ RenderStepped:Connect(function(dt)
         applyWorldVisuals()
 
         if SilentAimSettings.TriggerBotEnabled then
+                    check_trigger_bot()
+            
+                    --// Original trigger logic (kept for backward compatibility)
             local trigger_player, trigger_part = getTriggerTarget()
             if trigger_player and trigger_part then
                 local now = os.clock()
@@ -1699,13 +1787,23 @@ RenderStepped:Connect(function(dt)
             mouse_box.Visible = false
         end
 
-        if SilentAimSettings.FOVVisible then
-            fov_circle.Visible = true
-            fov_circle.Radius = SilentAimSettings.FOVRadius or 130
-            fov_circle.Color = (Options.Color and Options.Color.Value) or Color3.fromRGB(54, 57, 241)
-            fov_circle.Position = getMousePosition()
-        else
-            fov_circle.Visible = false
+                --// Mobile toggle system - small movable toggles on screen
+                --// These are connected to SilentAimSettings via the MobileToggles table
+                if MobileToggles then
+                    --// Update mobile toggle visibility and positions
+                    for name, toggle in pairs(MobileToggles) do
+                        --// Toggle visibility based on setting
+                        local setting_name = name:lower()
+                        if setting_name == "silent aim" then
+                            toggle.Enabled = SilentAimSettings.Enabled
+                        elseif setting_name == "esp" then
+                            toggle.Enabled = esp.Enabled
+                        elseif setting_name == "world" then
+                            toggle.Enabled = SilentAimSettings.FullBrightEnabled
+                        elseif setting_name == "movement" then
+                            toggle.Enabled = SilentAimSettings.SpeedHack
+                        end
+                    end
         end
 
         processDoors()
@@ -1717,6 +1815,11 @@ RenderStepped:Connect(function(dt)
                 hrp.CFrame = hrp.CFrame + (hum.MoveDirection * (SilentAimSettings.SpeedMultiplier or 5) * dt * 10)
             end
         end
+
+                --// FPS Unlock - remove frame rate cap
+                if SilentAimSettings.FPSUnlock then
+                    setfpscap(0)
+                end
 
         if SilentAimSettings.Bhop and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
             local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -1736,6 +1839,147 @@ UserInputService.JumpRequest:Connect(function()
         if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
     end
 end)
+
+        --// Mobile toggle system implementation
+        --// Creates small, movable toggles on screen for mobile users
+        do
+            local MobileToggles = {}
+    
+            local function create_mobile_toggle(name, x, y, width, height, default, callback)
+                local toggle = {
+                    Name = name,
+                    X = x or 20,
+                    Y = y or 0,
+                    Width = width or 100,
+                    Height = height or 30,
+                    Enabled = default or false,
+                    Callback = callback,
+                    Dragging = false,
+                    DragOffset = Vector2.new(0, 0),
+                }
+    
+                --// Create the toggle background
+                local toggle_bg = Drawing.new("Square")
+                toggle_bg.Visible = false
+                toggle_bg.ZIndex = 999
+                toggle_bg.Color = Color3.fromRGB(30, 30, 35)
+                toggle_bg.Thickness = 1
+                toggle_bg.Size = Vector2.new(toggle.Width, toggle.Height)
+                toggle_bg.Position = Vector2.new(toggle.X, toggle.Y)
+    
+                --// Create the toggle fill (the on/off part)
+                local toggle_fill = Drawing.new("Square")
+                toggle_fill.Visible = false
+                toggle_fill.ZIndex = 1000
+                toggle_fill.Color = Color3.fromRGB(0, 170, 255)
+                toggle_fill.Size = Vector2.new(toggle.Height - 6, toggle.Height - 6)
+                toggle_fill.Position = Vector2.new(toggle.X + 3, toggle.Y + 3)
+    
+                --// Text label
+                local toggle_text = Drawing.new("Text")
+                toggle_text.Visible = false
+                toggle_text.ZIndex = 1001
+                toggle_text.Size = 12
+                toggle_text.Color = Color3.fromRGB(255, 255, 255)
+                toggle_text.Center = true
+                toggle_text.Outline = true
+                toggle_text.Text = toggle.Name
+    
+                MobileToggles[name] = toggle
+    
+                --// Input handling for dragging
+                local input_began
+                input_began = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+                    if not gameProcessed and input.UserInputType == Enum.UserInputType.Mouse then
+                        local mouse_pos = getMousePosition()
+                        local toggle_rect = toggle_bg.AbsolutePosition
+                        local toggle_size = toggle_bg.AbsoluteSize
+    
+                        if mouse_pos.X >= toggle_rect.X and mouse_pos.X <= toggle_rect.X + toggle_size.X
+                            and mouse_pos.Y >= toggle_rect.Y and mouse_pos.Y <= toggle_rect.Y + toggle_size.Y then
+                            toggle.Dragging = true
+                            toggle.DragOffset = mouse_pos - toggle_rect
+                        end
+                    end
+                end)
+    
+                UserInputService.InputEnded:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.Mouse then
+                        toggle.Dragging = false
+                    end
+                end)
+    
+                UserInputService.InputChanged:Connect(function(input, gameProcessed)
+                    if gameProcessed then return end
+                    if input.UserInputType == Enum.UserInputType.Mouse then
+                        if toggle.Dragging then
+                            local mouse_pos = getMousePosition()
+                            toggle.X = mouse_pos.X - toggle.DragOffset.X
+                            toggle.Y = mouse_pos.Y - toggle.DragOffset.Y
+                            toggle_bg.Position = Vector2.new(toggle.X, toggle.Y)
+                            toggle_fill.Position = Vector2.new(toggle.X + 3, toggle.Y + 3)
+                            toggle_text.Position = Vector2.new(toggle.X + toggle.Width / 2, toggle.Y + toggle.Height / 2)
+                        end
+                    end
+                end)
+    
+                --// Render step to update visibility
+                RunService.RenderStepped:Connect(function()
+                    toggle_bg.Visible = true
+                    toggle_fill.Visible = true
+                    toggle_text.Visible = true
+                    toggle_bg.Position = Vector2.new(toggle.X, toggle.Y)
+                    toggle_fill.Position = Vector2.new(toggle.X + 3, toggle.Y + 3)
+                    toggle_text.Position = Vector2.new(toggle.X + toggle.Width / 2, toggle.Y + toggle.Height / 2)
+    
+                    --// Update fill position based on enabled state
+                    if toggle.Enabled then
+                        toggle_fill.Position = Vector2.new(toggle.X + toggle.Width - toggle.Height + 3, toggle.Y + 3)
+                    else
+                        toggle_fill.Position = Vector2.new(toggle.X + 3, toggle.Y + 3)
+                    end
+                end)
+    
+                --// Connect callback to settings
+                if callback then
+                    callback(toggle.Enabled)
+                end
+    
+                return toggle
+            end
+    
+            --// Create default mobile toggles at screen corners
+            --// Top-left area
+            create_mobile_toggle("Silent Aim", 20, 20, 120, 30, false)
+            create_mobile_toggle("ESP", 20, 60, 80, 30, false)
+            create_mobile_toggle("World", 20, 100, 80, 30, false)
+            create_mobile_toggle("Movement", 20, 140, 100, 30, false)
+    
+            --// Connect mobile toggles to SilentAimSettings
+            if MobileToggles.SilentAim then
+                MobileToggles.SilentAim.Callback = function(v)
+                    SilentAimSettings.Enabled = v
+                end
+            end
+    
+            if MobileToggles.ESP then
+                MobileToggles.ESP.Callback = function(v)
+                    esp.Enabled = v
+                end
+            end
+    
+            if MobileToggles.World then
+                MobileToggles.World.Callback = function(v)
+                    SilentAimSettings.FullBrightEnabled = v
+                end
+            end
+    
+            if MobileToggles.Movement then
+                MobileToggles.Movement.Callback = function(v)
+                    SilentAimSettings.SpeedHack = v
+                end
+            end
+        end
 
 CreateWatermark()
 
