@@ -973,6 +973,56 @@ Toggles.RageOffsetEnabled = bind_control(Toggles, "RageOffsetEnabled", rage_offs
 RageOffset:AddKeybind({Name = "Player Offset key", Default = Enum.KeyCode.B, Flag = "RageOffsetKey", Callback = function()
     Toggles.RageOffsetEnabled:SetValue(not Toggles.RageOffsetEnabled.Value)
 end})
+-- Mobile replacements for the primary feature hotkeys
+Window:AddMobileToggle({
+    Name = "Legit",
+    Get = function()
+        return Toggles.LegitEnabled.Value
+    end,
+    Set = function(value)
+        Toggles.LegitEnabled:SetValue(value)
+    end,
+})
+
+Window:AddMobileToggle({
+    Name = "Rage",
+    Get = function()
+        return Toggles.RageEnabled.Value
+    end,
+    Set = function(value)
+        Toggles.RageEnabled:SetValue(value)
+    end,
+})
+
+Window:AddMobileToggle({
+    Name = "Trigger",
+    Get = function()
+        return Toggles.TriggerBotEnabled.Value
+    end,
+    Set = function(value)
+        Toggles.TriggerBotEnabled:SetValue(value)
+    end,
+})
+
+Window:AddMobileToggle({
+    Name = "Look Collide",
+    Get = function()
+        return Toggles.LookCollideEnabled.Value
+    end,
+    Set = function(value)
+        Toggles.LookCollideEnabled:SetValue(value)
+    end,
+})
+
+Window:AddMobileToggle({
+    Name = "Player Offset",
+    Get = function()
+        return Toggles.RageOffsetEnabled.Value
+    end,
+    Set = function(value)
+        Toggles.RageOffsetEnabled:SetValue(value)
+    end,
+})
 local offset_mode = RageOffset:AddDropdown({Name = "Offset Mode", Items = {"World", "Camera"}, Default = SilentAimSettings.RageOffsetMode, Flag = "RageOffsetMode", Callback = function(value)
     SilentAimSettings.RageOffsetMode = value
 end})
@@ -1285,6 +1335,15 @@ Toggles.WorldFullBright = bind_control(Toggles, "WorldFullBright", world_fullbri
 WorldLightingGroup:AddKeybind({Name = "Full Bright key", Description = "Toggle Full Bright with this key.", Default = Enum.KeyCode.P, Flag = "world_fullbright_key", Callback = function()
     Toggles.WorldFullBright:SetValue(not Toggles.WorldFullBright.Value)
 end})
+Window:AddMobileToggle({
+    Name = "Full Bright",
+    Get = function()
+        return Toggles.WorldFullBright.Value
+    end,
+    Set = function(value)
+        Toggles.WorldFullBright:SetValue(value)
+    end,
+})
 
 WorldLightingGroup:AddSlider({Name = "Brightness", Description = "Local scene brightness used by Full Bright.", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(value)
     SilentAimSettings.WorldBrightness = value
@@ -1365,10 +1424,31 @@ local function get_runtime_value(name)
 end
 
 local function add_bound_checkbox(group, name, flag, initial, callback)
-    local control = group:AddCheckbox({Name = name, Flag = flag, Default = initial, Callback = callback})
-    group:AddKeybind({Name = name .. " key", Flag = flag .. "_key", Callback = function()
-        control:Set(not control:Get())
-    end})
+    local control = group:AddCheckbox({
+        Name = name,
+        Flag = flag,
+        Default = initial,
+        Callback = callback,
+    })
+
+    group:AddKeybind({
+        Name = name .. " key",
+        Flag = flag .. "_key",
+        Callback = function()
+            control:Set(not control:Get())
+        end,
+    })
+
+    Window:AddMobileToggle({
+        Name = name,
+        Get = function()
+            return control:Get()
+        end,
+        Set = function(value)
+            control:Set(value)
+        end,
+    })
+
     return control
 end
 
@@ -1838,15 +1918,13 @@ resume(create(function()
         end
 
         if legit_active() then
-            local Activation = SilentAimSettings.LegitActivation
-            local MobileActivation = TouchAimHeld
-                and UserInputService.TouchEnabled
-                and not UserInputService.MouseEnabled
-            local Activated = Activation == "Always"
-                or (Activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
-                or (Activation == "Left Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
-                or (Activation == "Touch" and TouchAimHeld)
-                or MobileActivation
+           local Activation = SilentAimSettings.LegitActivation
+    local Activated = Activation == "Always"
+    or (Activation == "Right Mouse"
+        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
+    or (Activation == "Left Mouse"
+        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+    or (Activation == "Touch" and TouchAimHeld)
 
             if Activated then
                 local HitPart = getClosestPlayer("Legit")
