@@ -159,11 +159,50 @@ function Library:CreateWindow(cfg)
     local main = New("Frame", {
         Name = "Main",
         Size = UDim2.fromOffset(690, 500),
-        Position = UDim2.new(0.5, -345, 0.5, -250),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
         BackgroundTransparency = 1,
         Parent = gui,
     })
     Window.Main = main
+
+    local ui_scale = New("UIScale", {Scale = 1, Parent = main})
+    Window.UIScale = ui_scale
+    local function fit_to_viewport()
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local viewport = camera.ViewportSize
+        local scale = math.min(1, (viewport.X - 12) / 690, (viewport.Y - 12) / 500)
+        ui_scale.Scale = math.max(scale, 0.35)
+        main.Position = UDim2.fromScale(0.5, 0.5)
+    end
+    fit_to_viewport()
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit_to_viewport)
+    end
+
+    -- Keyboard Insert is unavailable on phones/tablets, so provide a persistent
+    -- touch-friendly menu toggle. Activated works for both touch and mouse.
+    local mobile_toggle = New("TextButton", {
+        Name = "MobileMenuToggle",
+        Size = UDim2.fromOffset(54, 42),
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -14, 1, -14),
+        BackgroundColor3 = Theme.FrameInactive,
+        TextColor3 = Theme.Text,
+        Text = "MENU",
+        TextSize = 13,
+        Font = Theme.FontBold,
+        AutoButtonColor = true,
+        Visible = UserInputService.TouchEnabled,
+        ZIndex = 2000,
+        Parent = gui,
+    }, { Corner(7), Stroke(Theme.Accent, 0.2) })
+    mobile_toggle.Activated:Connect(function()
+        main.Visible = not main.Visible
+        Tween(blur, 0.25, { Size = main.Visible and (cfg.Blur or 12) or 0 })
+    end)
+    Window.MobileToggle = mobile_toggle
 
     local tooltip = New("Frame", {
         Name = "FeatureTooltip",
@@ -303,7 +342,7 @@ function Library:CreateWindow(cfg)
         topbar.InputBegan:Connect(begin)
         UserInputService.InputChanged:Connect(function(input)
             if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-                local d = input.Position - dragStart
+                local d = (input.Position - dragStart) / math.max(ui_scale.Scale, 0.01)
                 main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
             end
         end)
@@ -575,7 +614,7 @@ function Library:CreateWindow(cfg)
                     box.MouseLeave:Connect(function() Tween(box, .2, { BackgroundColor3 = Theme.FrameInactive }) end)
                     box.MouseButton1Click:Connect(function() if open then obj:Close() else obj:Open() end end)
                     UserInputService.InputBegan:Connect(function(i)
-                        if open and i.UserInputType == Enum.UserInputType.MouseButton1 then
+                        if open and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
                             local m, p, s = i.Position, popup.AbsolutePosition, popup.AbsoluteSize
                             local b, bs = box.AbsolutePosition, box.AbsoluteSize
                             local inPop = m.X >= p.X and m.X <= p.X + s.X and m.Y >= p.Y and m.Y <= p.Y + s.Y
@@ -704,7 +743,7 @@ function Library:CreateWindow(cfg)
                         pop.Position = UDim2.fromOffset(ap.X + 24, ap.Y)
                     end)
                     UserInputService.InputBegan:Connect(function(i)
-                        if pop.Visible and i.UserInputType == Enum.UserInputType.MouseButton1 then
+                        if pop.Visible and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
                             local m, p, sz = i.Position, pop.AbsolutePosition, pop.AbsoluteSize
                             local b = prev.AbsolutePosition
                             local inPop = m.X >= p.X and m.X <= p.X + sz.X and m.Y >= p.Y and m.Y <= p.Y + sz.Y
@@ -743,7 +782,15 @@ function Library:CreateWindow(cfg)
                         TextColor3 = Theme.TextDisabled, Parent = r,
                     }, { Corner(3), Stroke() })
                     local listening = false
-                    b.MouseButton1Click:Connect(function() listening = true; b.Text = "..." end)
+                    b.MouseButton1Click:Connect(function()
+                        if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+                            listening = false
+                            if o.Callback then task.spawn(o.Callback) end
+                        else
+                            listening = true
+                            b.Text = "..."
+                        end
+                    end)
                     UserInputService.InputBegan:Connect(function(i, gp)
                         if listening and i.UserInputType == Enum.UserInputType.Keyboard then
                             listening = false
