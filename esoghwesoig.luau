@@ -46,6 +46,8 @@ local SilentAimSettings = {
     RageTeamCheck = false,
     RageHitChance = 100,
     RageFOV = 360,
+    RageFOVVisible = false,
+    RageShowSilentAimTarget = false,
     RagePrediction = false,
     RagePredictionAmount = 0.165,
     TriggerBotEnabled = false,
@@ -120,7 +122,7 @@ local SilentAimSettings = {
         ThirdPersonDistance = 10,
 }
 
-//// Merge with existing settings from env/_G
+--// Merge with existing settings from env/_G
 local function mergeSettings()
     for key, value in pairs(SilentAimSettings) do
         if env.SilentAimSettings and env.SilentAimSettings[key] ~= nil then
@@ -133,6 +135,40 @@ local function mergeSettings()
 end
 
 mergeSettings()
+
+local imported_rage_settings = env.SilentAimSettings or _G.SilentAimSettings
+if type(imported_rage_settings) == "table" then
+    if imported_rage_settings.RageTeamCheck == nil then
+        SilentAimSettings.RageTeamCheck = SilentAimSettings.TeamCheck
+    end
+    if imported_rage_settings.RageVisibleCheck == nil then
+        SilentAimSettings.RageVisibleCheck = SilentAimSettings.VisibleCheck
+    end
+    if imported_rage_settings.RageTargetPart == nil then
+        SilentAimSettings.RageTargetPart = SilentAimSettings.TargetPart
+    end
+    if imported_rage_settings.RageSilentAimMethod == nil then
+        SilentAimSettings.RageSilentAimMethod = SilentAimSettings.SilentAimMethod
+    end
+    if imported_rage_settings.RageFOV == nil then
+        SilentAimSettings.RageFOV = SilentAimSettings.FOVRadius
+    end
+    if imported_rage_settings.RageFOVVisible == nil then
+        SilentAimSettings.RageFOVVisible = SilentAimSettings.FOVVisible
+    end
+    if imported_rage_settings.RageShowSilentAimTarget == nil then
+        SilentAimSettings.RageShowSilentAimTarget = SilentAimSettings.ShowSilentAimTarget
+    end
+    if imported_rage_settings.RageHitChance == nil then
+        SilentAimSettings.RageHitChance = SilentAimSettings.HitChance
+    end
+    if imported_rage_settings.RagePrediction == nil then
+        SilentAimSettings.RagePrediction = SilentAimSettings.MouseHitPrediction
+    end
+    if imported_rage_settings.RagePredictionAmount == nil then
+        SilentAimSettings.RagePredictionAmount = SilentAimSettings.MouseHitPredictionAmount
+    end
+end
 
 env.SilentAimSettings = SilentAimSettings
 
@@ -164,7 +200,10 @@ local function legit_active()
 end
 
 local function rage_active()
-    return not not SilentAimSettings.RageEnabled
+    return not not (
+        SilentAimSettings.RageEnabled
+        or SilentAimSettings.Enabled
+    )
 end
 
 local function is_aim_active()
@@ -314,6 +353,25 @@ end)
 
 local ValidTargetParts = { "Head", "HumanoidRootPart" }
 
+local function get_selected_silent_aim_method(mode)
+    local method
+    if mode == "Rage" then
+        method = SilentAimSettings.RageSilentAimMethod
+    else
+        method = SilentAimSettings.SilentAimMethod
+    end
+    if type(method) ~= "string" or method == "" then
+        method = "Raycast"
+    end
+    return method
+end
+
+local function normalize_silent_aim_method(method)
+    if type(method) ~= "string" then return "" end
+    return method:gsub("[%s%.%-_/]", "")
+        :lower()
+end
+
 local mouse_box = Drawing.new("Square")
 mouse_box.Visible = false
 mouse_box.ZIndex = 999
@@ -407,6 +465,17 @@ local function LoadFile(file_name, Library)
                 SilentAimSettings[key] = value
             end
         end
+        local internal = decoded.InternalSettings
+        if internal.RageTeamCheck == nil then SilentAimSettings.RageTeamCheck = SilentAimSettings.TeamCheck end
+        if internal.RageVisibleCheck == nil then SilentAimSettings.RageVisibleCheck = SilentAimSettings.VisibleCheck end
+        if internal.RageTargetPart == nil then SilentAimSettings.RageTargetPart = SilentAimSettings.TargetPart end
+        if internal.RageSilentAimMethod == nil then SilentAimSettings.RageSilentAimMethod = SilentAimSettings.SilentAimMethod end
+        if internal.RageFOV == nil then SilentAimSettings.RageFOV = SilentAimSettings.FOVRadius end
+        if internal.RageFOVVisible == nil then SilentAimSettings.RageFOVVisible = SilentAimSettings.FOVVisible end
+        if internal.RageShowSilentAimTarget == nil then SilentAimSettings.RageShowSilentAimTarget = SilentAimSettings.ShowSilentAimTarget end
+        if internal.RageHitChance == nil then SilentAimSettings.RageHitChance = SilentAimSettings.HitChance end
+        if internal.RagePrediction == nil then SilentAimSettings.RagePrediction = SilentAimSettings.MouseHitPrediction end
+        if internal.RagePredictionAmount == nil then SilentAimSettings.RagePredictionAmount = SilentAimSettings.MouseHitPredictionAmount end
     end
 
     if Library and Library.Flags then
@@ -952,6 +1021,7 @@ local ConfigTab = Window:AddTab("Config", Library.Icons.save)
 -- Legit Tab
 local Legit = add_subtab(LegitTab, "General")
 local LegitAim = Legit:AddGroup("Main", Library.Icons.crosshairs)
+Legit:AddGroup("Notice"):AddLabel("Currently not available")
 local legit_enabled = LegitAim:AddCheckbox({
     Name = "Enabled",
     Default = SilentAimSettings.LegitEnabled,
@@ -1012,25 +1082,96 @@ RageAim:AddSlider({
     Max = 100,
     Default = SilentAimSettings.RageHitChance,
     Flag = "RageHitChance",
-    Callback = function(value) SilentAimSettings.RageHitChance = value end,
+    Callback = function(value)
+        SilentAimSettings.RageHitChance = value
+        SilentAimSettings.HitChance = value
+    end,
+})
+RageAim:AddCheckbox({
+    Name = "Team Check",
+    Default = SilentAimSettings.RageTeamCheck,
+    Flag = "RageTeamCheck",
+    Callback = function(value)
+        SilentAimSettings.RageTeamCheck = value
+        SilentAimSettings.TeamCheck = value
+    end,
+})
+RageAim:AddCheckbox({
+    Name = "Visible Check",
+    Default = SilentAimSettings.RageVisibleCheck,
+    Flag = "RageVisibleCheck",
+    Callback = function(value)
+        SilentAimSettings.RageVisibleCheck = value
+        SilentAimSettings.VisibleCheck = value
+    end,
+})
+RageAim:AddDropdown({
+    Name = "Target Part",
+    Items = { "Head", "HumanoidRootPart", "Random" },
+    Default = SilentAimSettings.RageTargetPart,
+    Flag = "RageTargetPart",
+    Callback = function(value)
+        SilentAimSettings.RageTargetPart = value
+        SilentAimSettings.TargetPart = value
+    end,
+})
+RageAim:AddDropdown({
+    Name = "Silent Aim Method",
+    Items = {
+        "Raycast",
+        "FindPartOnRay",
+        "FindPartOnRayWithWhitelist",
+        "FindPartOnRayWithIgnoreList",
+        "Mouse.Hit/Target",
+    },
+    Default = SilentAimSettings.RageSilentAimMethod,
+    Flag = "RageSilentAimMethod",
+    Callback = function(value)
+        SilentAimSettings.RageSilentAimMethod = value
+        SilentAimSettings.SilentAimMethod = value
+    end,
+})
+RageAim:AddCheckbox({
+    Name = "Show FOV Circle",
+    Default = SilentAimSettings.RageFOVVisible,
+    Flag = "RageFOVVisible",
+    Callback = function(value)
+        SilentAimSettings.RageFOVVisible = value
+        SilentAimSettings.FOVVisible = value
+    end,
+})
+RageAim:AddSlider({
+    Name = "FOV Circle Radius",
+    Min = 0,
+    Max = 360,
+    Default = SilentAimSettings.RageFOV,
+    Flag = "RageFOV",
+    Callback = function(value)
+        SilentAimSettings.RageFOV = value
+        SilentAimSettings.FOVRadius = value
+    end,
+})
+RageAim:AddCheckbox({
+    Name = "Show Silent Aim Target",
+    Default = SilentAimSettings.RageShowSilentAimTarget,
+    Flag = "RageShowSilentAimTarget",
+    Callback = function(value)
+        SilentAimSettings.RageShowSilentAimTarget = value
+        SilentAimSettings.ShowSilentAimTarget = value
+    end,
 })
 
 -- Movement Tab
 local MoveSub = add_subtab(MoveTab, "Main")
 local MoveGroup = MoveSub:AddGroup("Movement", Library.Icons.ghost)
-MoveGroup:AddCheckbox({ Name = "Auto Bhop", Default = false, Callback = function(v) SilentAimSettings.Bhop = v end })
-MoveGroup:AddCheckbox({ Name = "Infinite Jump", Default = false, Callback = function(v) SilentAimSettings.InfiniteJump = v end })
 MoveGroup:AddCheckbox({ Name = "Speed Hack", Default = false, Callback = function(v) SilentAimSettings.SpeedHack = v end })
 MoveGroup:AddSlider({ Name = "Speed Multiplier", Min = 1, Max = 20, Default = 5, Callback = function(v) SilentAimSettings.SpeedMultiplier = v end })
-MoveGroup:AddCheckbox({ Name = "No Fall Damage", Default = false, Callback = function(v) SilentAimSettings.NoFallDamage = v end })
-MoveGroup:AddCheckbox({ Name = "Anti-Knockback", Default = false, Callback = function(v) SilentAimSettings.AntiKnockback = v end })
 
 -- Game Extras Tab
 local GameExtras = add_subtab(EQRTab, "The Streets")
 local EQRGroup = GameExtras:AddGroup("World Utilities", Library.Icons.hammer)
 EQRGroup:AddCheckbox({ Name = "Auto Door Open", Callback = function(v) SilentAimSettings.AutoDoors = v end })
 EQRGroup:AddCheckbox({ Name = "Auto Door Unlock", Callback = function(v) SilentAimSettings.UnlockDoors = v end })
-EQRGroup:AddCheckbox({ Name = "No Fail Lockpick", Callback = function(v) SilentAimSettings.NoFailLockpick = v end })
 
 -- EQR Core Loader
 local function load_eqr_core()
@@ -1065,31 +1206,162 @@ local function load_eqr_core()
 end
 
 local eqr_loaded, eqr_error = pcall(load_eqr_core)
-if type(env.Invis_Enable) ~= "function" or type(env.Invis_Disable) ~= "function" then
+do
+    local invisibility_enabled = false
     local invisibility_state = {}
-    env.Invis_Enable = env.Invis_Enable or function()
-        local character = LocalPlayer.Character
-        if not character then return end
-        table.clear(invisibility_state)
-        for _, object in ipairs(character:GetDescendants()) do
-            if object:IsA("BasePart") then
-                invisibility_state[object] = object.LocalTransparencyModifier
-                object.LocalTransparencyModifier = 1
-            elseif object:IsA("Decal") or object:IsA("Texture") then
-                invisibility_state[object] = object.Transparency
-                object.Transparency = 1
-            end
-        end
-    end
-    env.Invis_Disable = env.Invis_Disable or function()
-        for object, transparency in pairs(invisibility_state) do
+    local invisibility_connections = {}
+    local invisibility_character
+
+    local function clear_invisibility_state()
+        for object, state in pairs(invisibility_state) do
             if object and object.Parent then
-                if object:IsA("BasePart") then object.LocalTransparencyModifier = transparency
-                elseif object:IsA("Decal") or object:IsA("Texture") then object.Transparency = transparency end
+                pcall(function()
+                    if object:IsA("BasePart") then
+                        object.Transparency = state.Transparency
+                        object.LocalTransparencyModifier = state.LocalTransparencyModifier
+                    elseif object:IsA("Decal") or object:IsA("Texture") then
+                        object.Transparency = state.Transparency
+                    end
+                end)
             end
         end
         table.clear(invisibility_state)
     end
+
+    local function capture_object(object)
+        if invisibility_state[object] then return end
+        if object:IsA("BasePart") then
+            invisibility_state[object] = {
+                Transparency = object.Transparency,
+                LocalTransparencyModifier = object.LocalTransparencyModifier,
+            }
+        elseif object:IsA("Decal") or object:IsA("Texture") then
+            invisibility_state[object] = { Transparency = object.Transparency }
+        end
+    end
+
+    local function apply_character(character)
+        if not character or not invisibility_enabled then return end
+
+        if invisibility_character ~= character then
+            clear_invisibility_state()
+            invisibility_character = character
+        end
+
+        for _, object in ipairs(character:GetDescendants()) do
+            capture_object(object)
+        end
+
+        for object, _ in pairs(invisibility_state) do
+            if object and object.Parent then
+                pcall(function()
+                    if object:IsA("BasePart") then
+                        object.Transparency = 1
+                        object.LocalTransparencyModifier = 1
+                    elseif object:IsA("Decal") or object:IsA("Texture") then
+                        object.Transparency = 1
+                    end
+                end)
+            end
+        end
+    end
+
+    local function stop_invisibility_connections()
+        for _, connection in ipairs(invisibility_connections) do
+            pcall(function() connection:Disconnect() end)
+        end
+        table.clear(invisibility_connections)
+    end
+
+    local Invis_Enable
+    local Invis_Disable
+
+    Invis_Enable = function()
+        if invisibility_enabled then
+            apply_character(LocalPlayer.Character)
+            return
+        end
+
+        invisibility_enabled = true
+        local character = LocalPlayer.Character
+        if not character then
+            stop_invisibility_connections()
+            table.insert(invisibility_connections, LocalPlayer.CharacterAdded:Connect(function(new_character)
+                invisibility_character = nil
+                task.defer(function() apply_character(new_character) end)
+                table.insert(invisibility_connections, new_character.DescendantAdded:Connect(function(object)
+                    if invisibility_enabled then
+                        task.defer(function()
+                            capture_object(object)
+                            if object:IsA("BasePart") then
+                                object.Transparency = 1
+                                object.LocalTransparencyModifier = 1
+                            elseif object:IsA("Decal") or object:IsA("Texture") then
+                                object.Transparency = 1
+                            end
+                        end)
+                    end
+                end))
+            end))
+            return
+        end
+
+        apply_character(character)
+
+        stop_invisibility_connections()
+        table.insert(invisibility_connections, LocalPlayer.CharacterAdded:Connect(function(new_character)
+            invisibility_character = nil
+            task.defer(function() apply_character(new_character) end)
+            table.insert(invisibility_connections, new_character.DescendantAdded:Connect(function(object)
+                if invisibility_enabled then
+                    task.defer(function()
+                        capture_object(object)
+                        if object:IsA("BasePart") then
+                            object.Transparency = 1
+                            object.LocalTransparencyModifier = 1
+                        elseif object:IsA("Decal") or object:IsA("Texture") then
+                            object.Transparency = 1
+                        end
+                    end)
+                end
+            end))
+        end))
+        table.insert(invisibility_connections, character.DescendantAdded:Connect(function(object)
+            if invisibility_enabled then
+                task.defer(function()
+                    capture_object(object)
+                    if object:IsA("BasePart") then
+                        object.Transparency = 1
+                        object.LocalTransparencyModifier = 1
+                    elseif object:IsA("Decal") or object:IsA("Texture") then
+                        object.Transparency = 1
+                    end
+                end)
+            end
+        end))
+        table.insert(invisibility_connections, LocalPlayer.CharacterRemoving:Connect(function()
+            clear_invisibility_state()
+            invisibility_character = nil
+        end))
+    end
+
+    Invis_Disable = function()
+        if not invisibility_enabled then
+            clear_invisibility_state()
+            return
+        end
+        invisibility_enabled = false
+        stop_invisibility_connections()
+        clear_invisibility_state()
+        invisibility_character = nil
+    end
+
+    env.Invis_Enable = Invis_Enable
+    env.Invis_Disable = Invis_Disable
+    env.IsInvisEnabled = function() return invisibility_enabled end
+    _G.Invis_Enable = Invis_Enable
+    _G.Invis_Disable = Invis_Disable
+    _G.IsInvisEnabled = function() return invisibility_enabled end
 end
 
 if not eqr_loaded then
@@ -1772,7 +2044,10 @@ RenderStepped:Connect(function(dt)
             end
         end
 
-        if SilentAimSettings.ShowSilentAimTarget and is_aim_active() then
+        if (
+            (rage_active() and SilentAimSettings.RageShowSilentAimTarget)
+            or (legit_active() and SilentAimSettings.ShowSilentAimTarget)
+        ) and is_aim_active() then
             local current_mode = rage_active() and "Rage" or "Legit"
             local current_target = getClosestPlayer(current_mode)
             if current_target and current_target.Parent then
@@ -1785,6 +2060,18 @@ RenderStepped:Connect(function(dt)
             end
         else
             mouse_box.Visible = false
+        end
+
+        if rage_active() and SilentAimSettings.RageFOVVisible then
+            fov_circle.Visible = true
+            fov_circle.Radius = SilentAimSettings.RageFOV
+            fov_circle.Position = getMousePosition()
+        elseif SilentAimSettings.FOVVisible and not rage_active() then
+            fov_circle.Visible = true
+            fov_circle.Radius = SilentAimSettings.FOVRadius
+            fov_circle.Position = getMousePosition()
+        else
+            fov_circle.Visible = false
         end
 
                 --// Mobile toggle system - small movable toggles on screen
@@ -1988,6 +2275,9 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
     local oldNamecall
     oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         local Method = getnamecallmethod()
+        if type(Method) ~= "string" then
+            return oldNamecall(...)
+        end
         local Arguments = { ... }
         local self = Arguments[1]
         local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
@@ -1996,8 +2286,11 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
         if (ShotActive or RageActive) and self == workspace and not checkcaller() then
             local chanceOk = ShotActive or CalculateChance(SilentAimSettings.RageHitChance)
             if chanceOk then
-                local SelectedMethod = RageActive and SilentAimSettings.RageSilentAimMethod or Method
-                if Method == "FindPartOnRayWithIgnoreList" and (ShotActive or SelectedMethod == Method) then
+                local SelectedMethod = ShotActive and "Raycast" or get_selected_silent_aim_method("Rage")
+                local normalized_method = normalize_silent_aim_method(Method)
+                local normalized_selected = normalize_silent_aim_method(SelectedMethod)
+
+                if normalized_method == "findpartonraywithignorelist" then
                     if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
                         local A_Ray = Arguments[2]
                         local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
@@ -2009,7 +2302,7 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
                             end
                         end
                     end
-                elseif Method == "FindPartOnRayWithWhitelist" and (ShotActive or SelectedMethod == Method) then
+                                elseif normalized_method == "findpartonraywithwhitelist" then
                     if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
                         local A_Ray = Arguments[2]
                         local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
@@ -2021,7 +2314,7 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
                             end
                         end
                     end
-                elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and (ShotActive or SelectedMethod:lower() == Method:lower()) then
+                                elseif normalized_method == "findpartonray" then
                     if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
                         local A_Ray = Arguments[2]
                         local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
@@ -2033,7 +2326,7 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
                             end
                         end
                     end
-                elseif Method == "Raycast" and (ShotActive or SelectedMethod == Method) then
+                                elseif normalized_method == "raycast" then
                     if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
                         local A_Origin = Arguments[2]
                         local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
@@ -2054,7 +2347,9 @@ if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
     local oldIndex
     oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
         local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
-        local MouseAimActive = rage_active() and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
+        local MouseAimActive = rage_active()
+            and normalize_silent_aim_method(get_selected_silent_aim_method("Rage")) == "mousehittarget"
+            and CalculateChance(SilentAimSettings.RageHitChance)
         if self == Mouse and not checkcaller() and (ShotActive or MouseAimActive) then
             local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
             if not HitPart then return oldIndex(self, Index) end
