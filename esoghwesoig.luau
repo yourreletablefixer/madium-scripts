@@ -1,15 +1,28 @@
 -- init
-if not game:IsLoaded() then 
+if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
-if not syn or not protectgui then
-    getgenv().protectgui = function() end
+local env = (getgenv and getgenv()) or _G
+if not syn or not env.protectgui then
+    env.protectgui = function() end
 end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
 
 local SilentAimSettings = {
     Enabled = false,
-    
+
     ClassName = "daux.cc @hijohnruben",
     ToggleKey = "RightAlt",
 
@@ -73,41 +86,162 @@ local SilentAimSettings = {
     RageOffsetY = 0,
     RageOffsetZ = 0,
     RageOffsetTeamCheck = false,
-    
+
     TeamCheck = false,
-    VisibleCheck = false, 
+    VisibleCheck = false,
     TargetPart = "HumanoidRootPart",
     SilentAimMethod = "Raycast",
-    
+
     FOVRadius = 130,
     FOVVisible = false,
-    ShowSilentAimTarget = false, 
-    
+    ShowSilentAimTarget = false,
+
     MouseHitPrediction = false,
     MouseHitPredictionAmount = 0.165,
-    HitChance = 100
+    HitChance = 100,
+
+    -- Movement
+    Bhop = false,
+    InfiniteJump = false,
+    SpeedHack = false,
+    SpeedMultiplier = 5,
+
+    -- Visuals
+    NightMode = false,
+    Skybox = "Default",
+    Watermark = true,
+    KeybindList = true,
+
+    -- EQR Integration Flags
+    AutoDoors = false,
+    UnlockDoors = false,
+    NoFailLockpick = false,
+    AutoPickupMoney = false,
 }
 
--- variables
-getgenv().SilentAimSettings = SilentAimSettings
-local MainFileName = "dauxcc"
-local SelectedFile, FileToSave = "", ""
+env.SilentAimSettings = SilentAimSettings
+
+-- Aim state helpers
+local function set_aim_enabled(mode, value)
+    local enabled = not not value
+    if mode == "Rage" then
+        SilentAimSettings.RageEnabled = enabled
+    else
+        SilentAimSettings.LegitEnabled = enabled
+    end
+    SilentAimSettings.Enabled = SilentAimSettings.LegitEnabled or SilentAimSettings.RageEnabled
+end
+
+local function legit_active()
+    return not not SilentAimSettings.LegitEnabled
+end
+
+local function rage_active()
+    return not not SilentAimSettings.RageEnabled
+end
+
+local function is_aim_active()
+    return SilentAimSettings.Enabled or legit_active() or rage_active()
+end
+
+-- Lighting Storage for Restoring
+local LightingOriginal = {
+    Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient,
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogColor = Lighting.FogColor,
+    FogStart = Lighting.FogStart,
+    FogEnd = Lighting.FogEnd,
+    EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+    EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+}
+
+local WorldExposureOriginal
+pcall(function()
+    WorldExposureOriginal = Lighting.ExposureCompensation
+end)
+
+local function applyNightMode(v)
+    SilentAimSettings.NightMode = not not v
+    if v then
+        Lighting.Ambient = Color3.fromRGB(10, 10, 15)
+        Lighting.OutdoorAmbient = Color3.fromRGB(5, 5, 10)
+        Lighting.Brightness = 0.4
+        Lighting.ClockTime = 0
+    else
+        Lighting.Ambient = LightingOriginal.Ambient
+        Lighting.OutdoorAmbient = LightingOriginal.OutdoorAmbient
+        Lighting.Brightness = LightingOriginal.Brightness
+        Lighting.ClockTime = LightingOriginal.ClockTime
+    end
+end
+
+-- UI binding helpers
 local Options, Toggles = {}, {}
 
-local Camera = workspace.CurrentCamera
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
-local UserInputService = game:GetService("UserInputService")
-local HttpService = game:GetService("HttpService")
+local function bind_control(store, flag, control, default_value)
+    if type(control) == "table" then
+        if control.Value == nil then
+            control.Value = default_value
+        end
+        if not control.SetValue then
+            control.SetValue = function(self, val)
+                self.Value = val
+                if self.Set then
+                    pcall(self.Set, self, val)
+                end
+            end
+        end
+        if not control.Get then
+            control.Get = function(self)
+                return self.Value
+            end
+        end
+        store[flag] = control
+        return control
+    end
 
-local function http_get(url)
-    local request_fn = request or http_request
+    local wrapper = {
+        Value = default_value,
+        SetValue = function(self, val)
+            self.Value = val
+            if control and control.Set then
+                pcall(control.Set, control, val)
+            end
+        end,
+        Get = function(self)
+            if control and control.Get then
+                local ok, res = pcall(control.Get, control)
+                if ok then return res end
+            end
+            return self.Value
+        end,
+    }
+    store[flag] = wrapper
+    return wrapper
+end
+
+local function add_subtab(tab, name)
+    if tab and tab.AddSubtab then
+        return tab:AddSubtab(name)
+    end
+    return tab
+end
+
+-- HTTP helpers
+local function get_request_fn()
+    local request_fn = env.request or request or http_request
     if not request_fn and syn then request_fn = syn.request end
     if not request_fn and fluxus then request_fn = fluxus.request end
+    return request_fn
+end
+
+local function http_get(url)
+    local request_fn = get_request_fn()
     assert(type(request_fn) == "function", "No executor HTTP request function available")
 
-    local response = request_fn({Url = url, Method = "GET"})
+    local response = request_fn({ Url = url, Method = "GET" })
     assert(response and response.Body, "HTTP request returned no body: " .. tostring(url))
     if response.StatusCode then
         assert(response.StatusCode >= 200 and response.StatusCode < 400,
@@ -116,78 +250,9 @@ local function http_get(url)
     return response.Body
 end
 
-local function url_encode(value)
-    return tostring(value):gsub("([^%w%-_%.~])", function(character)
-        return string.format("%%%02X", string.byte(character))
-    end)
-end
-
-local function http_post_form(url, fields)
-    local request_fn = request or http_request
-    if not request_fn and syn then request_fn = syn.request end
-    if not request_fn and fluxus then request_fn = fluxus.request end
-    assert(type(request_fn) == "function", "No executor HTTP request function available")
-    local body = {}
-    for key, value in pairs(fields) do
-        table.insert(body, url_encode(key) .. "=" .. url_encode(value))
-    end
-    local response = request_fn({
-        Url = url,
-        Method = "POST",
-        Headers = { ["Content-Type"] = "application/x-www-form-urlencoded" },
-        Body = table.concat(body, "&")
-    })
-    assert(response and response.Body, "HTTP POST returned no body: " .. tostring(url))
-    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
-        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
-    return response.Body
-end
-
-local function http_post_json(url, payload)
-    local request_fn = request or http_request
-    if not request_fn and syn then request_fn = syn.request end
-    if not request_fn and fluxus then request_fn = fluxus.request end
-    assert(type(request_fn) == "function", "No executor HTTP request function available")
-    local response = request_fn({
-        Url = url,
-        Method = "POST",
-        Headers = { ["Content-Type"] = "application/json" },
-        Body = HttpService:JSONEncode(payload)
-    })
-    assert(response and response.Body, "HTTP JSON POST returned no body: " .. tostring(url))
-    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
-        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
-    return response.Body
-end
-
-local function http_post_raw(url, body)
-    local request_fn = request or http_request
-    if not request_fn and syn then request_fn = syn.request end
-    if not request_fn and fluxus then request_fn = fluxus.request end
-    assert(type(request_fn) == "function", "No executor HTTP request function available")
-    local response = request_fn({
-        Url = url,
-        Method = "POST",
-        Headers = { ["Content-Type"] = "text/plain", ["User-Agent"] = "daux-config/1.0" },
-        Body = body
-    })
-    assert(response and response.Body, "HTTP raw POST returned no body: " .. tostring(url))
-    assert(not response.StatusCode or response.StatusCode >= 200 and response.StatusCode < 400,
-        "HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(url))
-    return response.Body:gsub("%s+$", "")
-end
-
-local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
-
-local GetChildren = game.GetChildren
 local GetPlayers = Players.GetPlayers
-local WorldToScreen = Camera.WorldToScreenPoint
-local WorldToViewportPoint = Camera.WorldToViewportPoint
-local GetPartsObscuringTarget = Camera.GetPartsObscuringTarget
 local FindFirstChild = game.FindFirstChild
 local RenderStepped = RunService.RenderStepped
-local GuiInset = GuiService.GetGuiInset
 local GetMouseLocation = UserInputService.GetMouseLocation
 
 local InitialViewport = Camera and Camera.ViewportSize or Vector2.new(0, 0)
@@ -220,24 +285,20 @@ UserInputService.TouchEnded:Connect(function(input)
     TouchAimHeld = false
 end)
 
-local resume = coroutine.resume 
-local create = coroutine.create
-
-local ValidTargetParts = {"Head", "HumanoidRootPart"}
-local PredictionAmount = 0.165
+local ValidTargetParts = { "Head", "HumanoidRootPart" }
 
 local mouse_box = Drawing.new("Square")
-mouse_box.Visible = true 
-mouse_box.ZIndex = 999 
+mouse_box.Visible = false
+mouse_box.ZIndex = 999
 mouse_box.Color = Color3.fromRGB(54, 57, 241)
-mouse_box.Thickness = 20 
+mouse_box.Thickness = 2
 mouse_box.Size = Vector2.new(20, 20)
-mouse_box.Filled = true 
+mouse_box.Filled = true
 
 local fov_circle = Drawing.new("Circle")
 fov_circle.Thickness = 1
 fov_circle.NumSides = 100
-fov_circle.Radius = 180
+fov_circle.Radius = SilentAimSettings.FOVRadius
 fov_circle.Filled = false
 fov_circle.Visible = false
 fov_circle.ZIndex = 999
@@ -245,185 +306,157 @@ fov_circle.Transparency = 1
 fov_circle.Color = Color3.fromRGB(54, 57, 241)
 
 local ExpectedArguments = {
-    FindPartOnRayWithIgnoreList = {
-        ArgCountRequired = 3,
-        Args = {
-            "Instance", "Ray", "table", "boolean", "boolean"
-        }
-    },
-    FindPartOnRayWithWhitelist = {
-        ArgCountRequired = 3,
-        Args = {
-            "Instance", "Ray", "table", "boolean"
-        }
-    },
-    FindPartOnRay = {
-        ArgCountRequired = 2,
-        Args = {
-            "Instance", "Ray", "Instance", "boolean", "boolean"
-        }
-    },
-    Raycast = {
-        ArgCountRequired = 3,
-        Args = {
-            "Instance", "Vector3", "Vector3", "RaycastParams"
-        }
-    }
+    FindPartOnRayWithIgnoreList = { ArgCountRequired = 3, Args = { "Instance", "Ray", "table", "boolean", "boolean" } },
+    FindPartOnRayWithWhitelist = { ArgCountRequired = 3, Args = { "Instance", "Ray", "table", "boolean" } },
+    FindPartOnRay = { ArgCountRequired = 2, Args = { "Instance", "Ray", "Instance", "boolean", "boolean" } },
+    Raycast = { ArgCountRequired = 3, Args = { "Instance", "Vector3", "Vector3", "RaycastParams" } },
 }
 
-function CalculateChance(Percentage)
-    -- // Floor the percentage
-    Percentage = math.floor(Percentage)
-
-    -- // Get the chance
-    local chance = math.floor(Random.new().NextNumber(Random.new(), 0, 1) * 100) / 100
-
-    -- // Return
-    return chance <= Percentage / 100
+local RNG = Random.new()
+local function CalculateChance(Percentage)
+    Percentage = math.clamp(math.floor(tonumber(Percentage) or 0), 0, 100)
+    if Percentage >= 100 then return true end
+    if Percentage <= 0 then return false end
+    return (RNG:NextNumber() * 100) <= Percentage
 end
 
-
--- functions
-local ConfigVersion = 2
+-- Config helpers
 local function normalize_config_name(file_name)
     assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
-    file_name = file_name:gsub("%.lua$", "")
+    file_name = file_name:gsub("%.json$", ""):gsub("%.lua$", "")
     assert(file_name ~= "" and not file_name:find("[\\/]"), "invalid configuration name")
     assert(not file_name:find("%.%.", 1, true), "invalid configuration name")
     return file_name
 end
 
-local function config_path(file_name)
-    return normalize_config_name(file_name) .. ".lua"
-end
-
-local function lua_serialize(value, indent)
-    indent = indent or ""
-    local value_type = type(value)
-    if value_type == "string" then return string.format("%q", value) end
-    if value_type == "number" or value_type == "boolean" then return tostring(value) end
-    if value_type ~= "table" then return "nil" end
-    local lines = {"{"}
-    for key, item in pairs(value) do
-        local key_text = type(key) == "string" and string.format("[%q]", key) or ("[" .. tostring(key) .. "]")
-        table.insert(lines, indent .. "    " .. key_text .. " = " .. lua_serialize(item, indent .. "    ") .. ",")
-    end
-    table.insert(lines, indent .. "}")
-    return table.concat(lines, "\n")
-end
-
 local function GetFiles()
-    local ok, files = pcall(listfiles, "")
+    if not (isfolder and makefolder and listfiles) then return {} end
+    local folder = "NeverloseConfig"
+    if not isfolder(folder) then makefolder(folder) end
+    local ok, files = pcall(listfiles, folder)
     if not ok or type(files) ~= "table" then return {} end
     local out = {}
     for _, file in ipairs(files) do
         local base = tostring(file):match("[^\\/]+$")
-        if base and base:sub(-4) == ".lua" then
-            table.insert(out, base:sub(1, -5))
+        if base and base:sub(-5) == ".json" then
+            table.insert(out, base:sub(1, -6))
         end
     end
     table.sort(out)
     return out
 end
 
-local function UpdateFile(file_name)
-    local path = config_path(file_name)
-    local payload = {Version = ConfigVersion, PlaceId = tostring(game.PlaceId), Settings = SilentAimSettings}
-    writefile(path, "return " .. lua_serialize(payload) .. "\n")
+local function UpdateFile(file_name, Library)
+    assert(writefile, "writefile is unavailable")
+    local folder = "NeverloseConfig"
+    if isfolder and makefolder and not isfolder(folder) then makefolder(folder) end
+    local path = folder .. "/" .. normalize_config_name(file_name) .. ".json"
+
+    local config_data = {}
+    if Library and Library.Flags then
+        for flag, value in pairs(Library.Flags) do
+            if typeof(value) ~= "Color3" and typeof(value) ~= "EnumItem" then
+                config_data[flag] = value
+            end
+        end
+    end
+    config_data.InternalSettings = SilentAimSettings
+    writefile(path, HttpService:JSONEncode(config_data))
     return path
 end
 
-local function LoadFile(file_name)
-    local path = config_path(file_name)
+local function LoadFile(file_name, Library)
+    assert(isfile and readfile, "file APIs unavailable")
+    local folder = "NeverloseConfig"
+    local path = folder .. "/" .. normalize_config_name(file_name) .. ".json"
     assert(isfile(path), "configuration does not exist: " .. path)
-    local chunk, compile_error = loadstring(readfile(path))
-    assert(chunk, "configuration compile error: " .. tostring(compile_error))
-    local decoded = chunk()
-    assert(type(decoded) == "table", "configuration root must be a table")
-    local incoming = decoded.Settings or decoded
-    assert(type(incoming) == "table", "configuration settings are missing")
-    for key, value in pairs(incoming) do
-        if SilentAimSettings[key] ~= nil and type(value) == type(SilentAimSettings[key]) then
-            SilentAimSettings[key] = value
+
+    local ok, decoded = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+    assert(ok and type(decoded) == "table", "failed to decode configuration JSON")
+
+    if type(decoded.InternalSettings) == "table" then
+        for key, value in pairs(decoded.InternalSettings) do
+            if SilentAimSettings[key] ~= nil then
+                SilentAimSettings[key] = value
+            end
+        end
+    end
+
+    if Library and Library.Flags then
+        for flag, value in pairs(decoded) do
+            if flag ~= "InternalSettings" then
+                Library.Flags[flag] = value
+                if Toggles[flag] then Toggles[flag]:SetValue(value) end
+                if Options[flag] then Options[flag]:SetValue(value) end
+            end
         end
     end
 end
 
 local function getPositionOnScreen(Vector)
-    local Vec3, OnScreen = WorldToScreen(Camera, Vector)
+    Camera = workspace.CurrentCamera or Camera
+    local Vec3, OnScreen = Camera:WorldToScreenPoint(Vector)
     return Vector2.new(Vec3.X, Vec3.Y), OnScreen
 end
 
 local function ValidateArguments(Args, RayMethod)
+    if #Args < RayMethod.ArgCountRequired then return false end
     local Matches = 0
-    if #Args < RayMethod.ArgCountRequired then
-        return false
-    end
-    for Pos, Argument in next, Args do
-        if typeof(Argument) == RayMethod.Args[Pos] then
-            Matches = Matches + 1
+    for Pos, Argument in ipairs(Args) do
+        local expected = RayMethod.Args[Pos]
+        if expected and typeof(Argument) == expected then
+            Matches += 1
         end
     end
     return Matches >= RayMethod.ArgCountRequired
 end
 
 local function getDirection(Origin, Position)
-    return (Position - Origin).Unit * 1000
+    local delta = Position - Origin
+    if delta.Magnitude < 1e-4 then
+        return Camera.CFrame.LookVector * 1000
+    end
+    return delta.Unit * 1000
 end
 
 local function getPredictedTargetPosition(HitPart, mode)
-    if not HitPart or not HitPart.Position then return nil end
-    local PredictionEnabled = mode == "Rage"
-        and SilentAimSettings.RagePrediction
+    if not HitPart or not HitPart.Parent then return nil end
+    local PredictionEnabled = mode == "Rage" and SilentAimSettings.RagePrediction
     if not PredictionEnabled then
         return HitPart.Position
     end
     local Amount = SilentAimSettings.RagePredictionAmount or 0
-    return HitPart.Position + (HitPart.Velocity * Amount)
+    local vel = HitPart.AssemblyLinearVelocity or HitPart.Velocity or Vector3.zero
+    return HitPart.Position + (vel * Amount)
 end
 
 local TriggerRandom = Random.new(SilentAimSettings.TriggerBotSeed)
+local is_processing_frame = false
 local LastTriggerTime = 0
 local LastTriggeredPlayer
 local LastTriggeredAt = 0
-local TriggerShot = {
-    Active = false,
-    Player = nil,
-    Part = nil,
-    ExpiresAt = 0,
-    Token = 0,
-}
+local TriggerShot = { Active = false, Player = nil, Part = nil, ExpiresAt = 0, Token = 0 }
 local HitSound
 local LookCollideSaved = {}
 local PlayerOffsetPrevious = {}
-local restoreLookCollide
-local restorePlayerOffsets
-local WorldLighting = game:GetService("Lighting")
-local WorldLightingOriginal = {
-    Brightness = WorldLighting.Brightness,
-    ClockTime = WorldLighting.ClockTime,
-    Ambient = WorldLighting.Ambient,
-    OutdoorAmbient = WorldLighting.OutdoorAmbient,
-    FogStart = WorldLighting.FogStart,
-    FogEnd = WorldLighting.FogEnd,
-    EnvironmentDiffuseScale = WorldLighting.EnvironmentDiffuseScale,
-    EnvironmentSpecularScale = WorldLighting.EnvironmentSpecularScale,
-}
-local WorldExposureOriginal
-pcall(function()
-    WorldExposureOriginal = WorldLighting.ExposureCompensation
-end)
-local OriginalCameraFieldOfView = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70
+local OriginalCameraFieldOfView = Camera and Camera.FieldOfView or 70
 
 local function applyFov()
-    local camera = workspace.CurrentCamera
-    if not camera then return end
+    Camera = workspace.CurrentCamera or Camera
+    if not Camera then return end
     if SilentAimSettings.FovEnabled then
-        camera.FieldOfView = math.clamp(SilentAimSettings.FovValue or 90, 20, 120)
+        Camera.FieldOfView = math.clamp(SilentAimSettings.FovValue or 90, 20, 120)
     end
 end
-local WorldColorCorrection
-local WorldAtmosphere
+
+local function restoreFov()
+    Camera = workspace.CurrentCamera or Camera
+    if Camera and not SilentAimSettings.FovEnabled then
+        Camera.FieldOfView = OriginalCameraFieldOfView
+    end
+end
+
+local WorldColorCorrection, WorldAtmosphere
 
 local function removeWorldEffect(effect)
     if effect then
@@ -436,7 +469,7 @@ local function applyWorldEffects()
         if not WorldColorCorrection or not WorldColorCorrection.Parent then
             WorldColorCorrection = Instance.new("ColorCorrectionEffect")
             WorldColorCorrection.Name = "DauxWorldColorCorrection"
-            WorldColorCorrection.Parent = WorldLighting
+            WorldColorCorrection.Parent = Lighting
         end
         WorldColorCorrection.Enabled = true
         WorldColorCorrection.TintColor = Color3.new(
@@ -455,7 +488,7 @@ local function applyWorldEffects()
         if not WorldAtmosphere or not WorldAtmosphere.Parent then
             WorldAtmosphere = Instance.new("Atmosphere")
             WorldAtmosphere.Name = "DauxWorldAtmosphere"
-            WorldAtmosphere.Parent = WorldLighting
+            WorldAtmosphere.Parent = Lighting
         end
         WorldAtmosphere.Density = math.clamp(SilentAimSettings.WorldAtmosphereDensity or 0, 0, 1)
         WorldAtmosphere.Haze = math.clamp(SilentAimSettings.WorldAtmosphereHaze or 0, 0, 10)
@@ -466,53 +499,32 @@ local function applyWorldEffects()
     end
 end
 
-local function restoreFov()
-    local camera = workspace.CurrentCamera
-    if camera and not SilentAimSettings.FovEnabled then
-        camera.FieldOfView = OriginalCameraFieldOfView
-    end
-end
-
 local function applyWorldVisuals()
     if SilentAimSettings.FullBrightEnabled then
-        WorldLighting.Brightness = math.max(WorldLighting.Brightness, SilentAimSettings.WorldBrightness or 2)
-        WorldLighting.ClockTime = SilentAimSettings.WorldClockTime or 14
+        Lighting.Brightness = math.max(Lighting.Brightness, SilentAimSettings.WorldBrightness or 2)
+        Lighting.ClockTime = SilentAimSettings.WorldClockTime or 14
         local ambient = math.clamp(SilentAimSettings.WorldAmbient or 1, 0, 1)
-        WorldLighting.Ambient = Color3.new(ambient, ambient, ambient)
-        WorldLighting.OutdoorAmbient = Color3.new(ambient, ambient, ambient)
-    else
-        WorldLighting.Brightness = WorldLightingOriginal.Brightness
-        WorldLighting.ClockTime = WorldLightingOriginal.ClockTime
-        WorldLighting.Ambient = WorldLightingOriginal.Ambient
-        WorldLighting.OutdoorAmbient = WorldLightingOriginal.OutdoorAmbient
+        Lighting.Ambient = Color3.new(ambient, ambient, ambient)
+        Lighting.OutdoorAmbient = Color3.new(ambient, ambient, ambient)
+    elseif not SilentAimSettings.NightMode then
+        Lighting.Brightness = LightingOriginal.Brightness
+        Lighting.ClockTime = LightingOriginal.ClockTime
+        Lighting.Ambient = LightingOriginal.Ambient
+        Lighting.OutdoorAmbient = LightingOriginal.OutdoorAmbient
     end
 
     if SilentAimSettings.WorldFogEnabled then
-        WorldLighting.FogStart = SilentAimSettings.WorldFogStart or 100
-        WorldLighting.FogEnd = SilentAimSettings.WorldFogEnd or 1000
+        Lighting.FogStart = SilentAimSettings.WorldFogStart or 100
+        Lighting.FogEnd = SilentAimSettings.WorldFogEnd or 1000
     else
-        WorldLighting.FogStart = WorldLightingOriginal.FogStart
-        WorldLighting.FogEnd = WorldLightingOriginal.FogEnd
+        Lighting.FogStart = LightingOriginal.FogStart
+        Lighting.FogEnd = LightingOriginal.FogEnd
     end
 
     pcall(function()
-        WorldLighting.ExposureCompensation = SilentAimSettings.WorldExposure or 1
+        Lighting.ExposureCompensation = SilentAimSettings.WorldExposure or WorldExposureOriginal or 1
     end)
     applyWorldEffects()
-end
-
-local function getPlayerForInstance(instance)
-    local current = instance
-    while current and current ~= workspace do
-        for _, player in ipairs(GetPlayers(Players)) do
-            local character = player.Character
-            if character and (current == character or current:IsDescendantOf(character)) then
-                return player
-            end
-        end
-        current = current.Parent
-    end
-    return nil
 end
 
 local function pressMouseOne()
@@ -531,7 +543,7 @@ end
 
 local function pressPrimary()
     if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
-        local touch_fn = touch_tap or tap
+        local touch_fn = env.touch_tap or env.tap
         if type(touch_fn) == "function" then
             local ok = pcall(touch_fn, LastPointerPosition.X, LastPointerPosition.Y)
             if ok then return true end
@@ -541,7 +553,7 @@ local function pressPrimary()
 end
 
 local function is_trigger_shot_valid()
-    if not TriggerShot.Active or tick() >= TriggerShot.ExpiresAt then
+    if not TriggerShot.Active or os.clock() >= TriggerShot.ExpiresAt then
         return false
     end
     local player, part = TriggerShot.Player, TriggerShot.Part
@@ -560,18 +572,16 @@ local function get_trigger_shot_target()
 end
 
 local function begin_trigger_shot(player, part)
-    if not SilentAimSettings.TriggerShotSilentAim or not player or not part then
-        return
-    end
-
+    if not SilentAimSettings.TriggerShotSilentAim or not player or not part then return end
     TriggerShot.Token += 1
     local token = TriggerShot.Token
+    local duration = math.clamp(SilentAimSettings.TriggerShotDuration or 0.12, 0.03, 0.5)
     TriggerShot.Active = true
     TriggerShot.Player = player
     TriggerShot.Part = part
-    TriggerShot.ExpiresAt = tick() + math.clamp(SilentAimSettings.TriggerShotDuration or 0.12, 0.03, 0.5)
+    TriggerShot.ExpiresAt = os.clock() + duration
 
-    task.delay(math.clamp(SilentAimSettings.TriggerShotDuration or 0.12, 0.03, 0.5), function()
+    task.delay(duration, function()
         if TriggerShot.Token == token then
             TriggerShot.Active = false
             TriggerShot.Player = nil
@@ -581,7 +591,7 @@ local function begin_trigger_shot(player, part)
     end)
 end
 
-restoreLookCollide = function()
+local function restoreLookCollide()
     for part, canCollide in pairs(LookCollideSaved) do
         if part and part.Parent then
             part.CanCollide = canCollide
@@ -591,28 +601,29 @@ restoreLookCollide = function()
 end
 
 local function applyLookCollide()
+    Camera = workspace.CurrentCamera or Camera
     if not Camera or not SilentAimSettings.LookCollideEnabled then return end
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.IgnoreWater = true
     local localCharacter = LocalPlayer.Character
-    params.FilterDescendantsInstances = localCharacter and {localCharacter} or {}
+    params.FilterDescendantsInstances = localCharacter and { localCharacter } or {}
 
     local result = workspace:Raycast(
         Camera.CFrame.Position,
-        Camera.CFrame.LookVector * SilentAimSettings.LookCollideDistance,
+        Camera.CFrame.LookVector * (SilentAimSettings.LookCollideDistance or 200),
         params
     )
     if not result or not result.Instance or not result.Instance:IsA("BasePart") then return end
     local part = result.Instance
-    if LocalPlayer.Character and part:IsDescendantOf(LocalPlayer.Character) then return end
+    if localCharacter and part:IsDescendantOf(localCharacter) then return end
     if LookCollideSaved[part] == nil then
         LookCollideSaved[part] = part.CanCollide
     end
     part.CanCollide = false
 end
 
-restorePlayerOffsets = function()
+local function restorePlayerOffsets()
     for root, previousOffset in pairs(PlayerOffsetPrevious) do
         if root and root.Parent then
             root.CFrame = root.CFrame - previousOffset
@@ -634,33 +645,26 @@ local function getRageOffset()
 end
 
 local function applyPlayerOffsets()
-    if not SilentAimSettings.RageOffsetEnabled then
-        return
-    end
+    if not SilentAimSettings.RageOffsetEnabled then return end
     local currentOffset = getRageOffset()
     for _, player in ipairs(GetPlayers(Players)) do
         if player == LocalPlayer then continue end
+        local character = player.Character
+        local root = character and FindFirstChild(character, "HumanoidRootPart")
         if SilentAimSettings.RageOffsetTeamCheck and player.Team == LocalPlayer.Team then
-            local teamCharacter = player.Character
-            local teamRoot = teamCharacter and FindFirstChild(teamCharacter, "HumanoidRootPart")
-            local teamPreviousOffset = teamRoot and PlayerOffsetPrevious[teamRoot]
-            if teamRoot and teamPreviousOffset then
-                teamRoot.CFrame = teamRoot.CFrame - teamPreviousOffset
-                PlayerOffsetPrevious[teamRoot] = nil
+            local prev = root and PlayerOffsetPrevious[root]
+            if root and prev then
+                root.CFrame = root.CFrame - prev
+                PlayerOffsetPrevious[root] = nil
             end
             continue
         end
-        local character = player.Character
-        if not character then continue end
-        local root = FindFirstChild(character, "HumanoidRootPart")
-        if not root or not root:IsA("BasePart") then continue end
-
-        local previousOffset = PlayerOffsetPrevious[root]
-        if previousOffset then
-            root.CFrame = root.CFrame - previousOffset
+        if root and root:IsA("BasePart") then
+            local prev = PlayerOffsetPrevious[root]
+            if prev then root.CFrame = root.CFrame - prev end
+            root.CFrame = root.CFrame + currentOffset
+            PlayerOffsetPrevious[root] = currentOffset
         end
-        root.CFrame = root.CFrame + currentOffset
-        PlayerOffsetPrevious[root] = currentOffset
     end
 end
 
@@ -675,27 +679,24 @@ end
 local function IsPlayerVisible(Player, mode, target_part_name)
     local PlayerCharacter = Player.Character
     local LocalPlayerCharacter = LocalPlayer.Character
-    
-    if not (PlayerCharacter and LocalPlayerCharacter) then return false end 
-    
+    if not (PlayerCharacter and LocalPlayerCharacter) then return false end
+
     mode = mode == "Rage" and "Rage" or "Legit"
     local TargetPartName = target_part_name
         or (mode == "Rage" and SilentAimSettings.RageTargetPart or SilentAimSettings.LegitTargetPart)
     local PlayerRoot = FindFirstChild(PlayerCharacter, TargetPartName) or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
-    
-    if not PlayerRoot then return end 
-    
-    local CastPoints, IgnoreList = {PlayerRoot.Position, LocalPlayerCharacter, PlayerCharacter}, {LocalPlayerCharacter, PlayerCharacter}
-    local ObscuringObjects = #GetPartsObscuringTarget(Camera, CastPoints, IgnoreList)
-    
-    return ((ObscuringObjects == 0 and true) or (ObscuringObjects > 0 and false))
+    if not PlayerRoot then return false end
+
+    Camera = workspace.CurrentCamera or Camera
+    local CastPoints = { PlayerRoot.Position }
+    local IgnoreList = { LocalPlayerCharacter, PlayerCharacter }
+    local ObscuringObjects = #Camera:GetPartsObscuringTarget(CastPoints, IgnoreList)
+    return ObscuringObjects == 0
 end
 
 local function getClosestPlayer(mode)
     mode = mode == "Rage" and "Rage" or "Legit"
 
-    -- Do not use `condition and value_a or value_b` for booleans here:
-    -- when a Rage setting is false, Lua falls through to the Legit setting.
     local TargetPartName, TeamCheck, VisibleCheck, FOVRadius
     if mode == "Rage" then
         TargetPartName = SilentAimSettings.RageTargetPart
@@ -708,28 +709,34 @@ local function getClosestPlayer(mode)
         VisibleCheck = SilentAimSettings.LegitVisibleCheck
         FOVRadius = SilentAimSettings.LegitFOV
     end
-    if not TargetPartName then return end
+    if not TargetPartName then return nil end
+
     local Closest
-    local DistanceToMouse
-    for _, Player in next, GetPlayers(Players) do
+    local DistanceToMouse = FOVRadius or 2000
+    local mouse_pos = getMousePosition()
+
+    for _, Player in ipairs(GetPlayers(Players)) do
         if Player == LocalPlayer then continue end
         if TeamCheck and Player.Team == LocalPlayer.Team then continue end
 
         local Character = Player.Character
         if not Character then continue end
-        
         if VisibleCheck and not IsPlayerVisible(Player, mode, TargetPartName) then continue end
 
         local HumanoidRootPart = FindFirstChild(Character, "HumanoidRootPart")
-        local Humanoid = FindFirstChild(Character, "Humanoid")
-        if not HumanoidRootPart or not Humanoid or Humanoid and Humanoid.Health <= 0 then continue end
+        local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+        if not HumanoidRootPart or not Humanoid or Humanoid.Health <= 0 then continue end
 
         local ScreenPosition, OnScreen = getPositionOnScreen(HumanoidRootPart.Position)
         if not OnScreen then continue end
 
-        local Distance = (getMousePosition() - ScreenPosition).Magnitude
-        if Distance <= (DistanceToMouse or FOVRadius or 2000) then
-            Closest = ((TargetPartName == "Random" and Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]) or Character[TargetPartName])
+        local Distance = (mouse_pos - ScreenPosition).Magnitude
+        if Distance <= DistanceToMouse then
+            local partName = TargetPartName == "Random"
+                and ValidTargetParts[math.random(1, #ValidTargetParts)]
+                or TargetPartName
+            local part = FindFirstChild(Character, partName) or HumanoidRootPart
+            Closest = part
             DistanceToMouse = Distance
         end
     end
@@ -740,12 +747,14 @@ local function getTriggerTarget()
     local mouse_position = getMousePosition()
     local closest_player, closest_part, closest_distance
     local target_name = SilentAimSettings.TriggerTargetPart or "Head"
+    Camera = workspace.CurrentCamera or Camera
+
     for _, player in ipairs(GetPlayers(Players)) do
         if player ~= LocalPlayer and (not SilentAimSettings.TriggerTeamCheck or player.Team ~= LocalPlayer.Team) then
             local character = player.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-            local root = character and character:FindFirstChild("HumanoidRootPart")
-            local part = character and (character:FindFirstChild(target_name) or root)
+            local root = character and FindFirstChild(character, "HumanoidRootPart")
+            local part = character and (FindFirstChild(character, target_name) or root)
             if humanoid and humanoid.Health > 0 and root and part then
                 local screen, on_screen = Camera:WorldToViewportPoint(part.Position)
                 local screen_position = Vector2.new(screen.X, screen.Y)
@@ -766,426 +775,191 @@ local function getTriggerTarget()
     return closest_player, closest_part
 end
 
--- ui creating & handling
-local path = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
-local ui_source = path
+-- Watermark
+local function CreateWatermark()
+    local parentGui = (gethui and gethui()) or game:GetService("CoreGui")
+    local Screen = Instance.new("ScreenGui")
+    Screen.Name = "NeverloseWatermark"
+    Screen.ResetOnSpawn = false
+    pcall(function() env.protectgui(Screen) end)
+    Screen.Parent = parentGui
+
+    local Bar = Instance.new("Frame")
+    Bar.Size = UDim2.fromOffset(280, 28)
+    Bar.Position = UDim2.fromOffset(10, 10)
+    Bar.BackgroundColor3 = Color3.fromRGB(5, 11, 16)
+    Bar.BorderSizePixel = 0
+    Bar.Parent = Screen
+
+    Instance.new("UICorner", Bar).CornerRadius = UDim.new(0, 4)
+    local Stroke = Instance.new("UIStroke", Bar)
+    Stroke.Color = Color3.fromRGB(48, 92, 119)
+    Stroke.Transparency = 0.5
+
+    local Accent = Instance.new("Frame")
+    Accent.Size = UDim2.new(1, 0, 0, 2)
+    Accent.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+    Accent.BorderSizePixel = 0
+    Accent.Parent = Bar
+    Instance.new("UICorner", Accent).CornerRadius = UDim.new(0, 4)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -10, 1, 0)
+    Label.Position = UDim2.fromOffset(8, 0)
+    Label.BackgroundTransparency = 1
+    Label.TextColor3 = Color3.new(1, 1, 1)
+    Label.Font = Enum.Font.SourceSansBold
+    Label.TextSize = 14
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Bar
+
+    local lastUpdate = 0
+    RunService.RenderStepped:Connect(function(dt)
+        Bar.Visible = not not SilentAimSettings.Watermark
+        if not Bar.Visible then return end
+        local now = os.clock()
+        if now - lastUpdate < 0.5 then return end
+        lastUpdate = now
+        local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
+        local fps = dt > 0 and math.floor(1 / dt) or 0
+        Label.Text = string.format("NEVERLOSE | %s | %d FPS | %dms", LocalPlayer.Name, fps, ping)
+    end)
+end
+
+-- Door logic
+local function processDoors()
+    if not (SilentAimSettings.AutoDoors or SilentAimSettings.UnlockDoors) then return end
+    local map = workspace:FindFirstChild("Map")
+    local doors = map and map:FindFirstChild("Doors")
+    if not doors then return end
+
+    local hrp = LocalPlayer.Character and FindFirstChild(LocalPlayer.Character, "HumanoidRootPart")
+    if not hrp then return end
+
+    for _, door in ipairs(doors:GetChildren()) do
+        local base = FindFirstChild(door, "DoorBase")
+        if base and (hrp.Position - base.Position).Magnitude <= 8 then
+            local events = FindFirstChild(door, "Events")
+            local values = FindFirstChild(door, "Values")
+            local toggle = events and FindFirstChild(events, "Toggle")
+            if toggle and values then
+                local locked = FindFirstChild(values, "Locked")
+                local open = FindFirstChild(values, "Open")
+                if SilentAimSettings.UnlockDoors and locked and locked.Value then
+                    toggle:FireServer("Unlock", FindFirstChild(door, "Lock"))
+                end
+                if SilentAimSettings.AutoDoors and open and not open.Value then
+                    toggle:FireServer("Open", FindFirstChild(door, "Knob2") or FindFirstChild(door, "Knob"))
+                end
+            end
+        end
+    end
+end
+
+-- UI loading
+local ui_source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau")
 local demo_start = ui_source:find("\nlocal Window = Library:CreateWindow", 1, true)
 if demo_start then
     ui_source = ui_source:sub(1, demo_start - 1) .. "\nreturn Library"
 end
 local Library = loadstring(ui_source)()
-local Window = Library:CreateWindow({Title = "Neverlose", User = LocalPlayer.Name, Till = "Local"})
+local Window = Library:CreateWindow({ Title = "NEVERLOSE", User = LocalPlayer.Name, Till = "Eternal" })
 
-local function bind_control(bucket, name, control, default)
-    local state = default
-    local proxy = {Value = state}
-    function proxy:SetValue(value)
-        state = value
-        proxy.Value = value
-        if control and control.Set then control:Set(value) end
-    end
-    function proxy:Get() return state end
-    bucket[name] = proxy
-    return proxy
-end
+Window:AddCategory("Aimbot")
+local LegitTab = Window:AddTab("Legitbot", Library.Icons.mouse)
+local RageTab = Window:AddTab("Ragebot", Library.Icons.dagger)
 
-local function add_subtab(tab, name)
-    return tab:AddSubtab(name)
-end
+Window:AddCategory("Visuals")
+local VisualsTab = Window:AddTab("Players", Library.Icons.user)
+local WorldTab = Window:AddTab("World", Library.Icons.pallet)
 
-local legit_enabled
-local rage_enabled
+Window:AddCategory("Miscellaneous")
+local MoveTab = Window:AddTab("Movement", Library.Icons.ghost)
+local EQRTab = Window:AddTab("Game Extras", Library.Icons.hammer)
+local ConfigTab = Window:AddTab("Config", Library.Icons.save)
 
-local function set_aim_enabled(mode, value)
-    -- Legit and Rage are independent switches. Enabling either must not
-    -- mutate the other mode's setting or UI control.
-    value = value == true
-    if mode == "Legit" then
-        SilentAimSettings.LegitEnabled = value
-        if Toggles.LegitEnabled then Toggles.LegitEnabled.Value = value end
-    elseif mode == "Rage" then
-        SilentAimSettings.RageEnabled = value
-        if Toggles.RageEnabled then Toggles.RageEnabled.Value = value end
-    end
-end
-
-local function is_aim_active()
-    return SilentAimSettings.LegitEnabled == true or SilentAimSettings.RageEnabled == true
-end
-
-local function legit_active()
-    return SilentAimSettings.LegitEnabled == true
-end
-
-local function rage_active()
-    return SilentAimSettings.RageEnabled == true
-end
-
-local LegitTab = Window:AddTab("Legit", Library.Icons.mouse)
-local Legit = add_subtab(LegitTab, "Aimbot")
-local LegitAim = Legit:AddGroup("Legit Aimbot", Library.Icons.crosshairs)
-legit_enabled = LegitAim:AddCheckbox({Name = "Legit Enabled", Default = SilentAimSettings.LegitEnabled, Flag = "LegitEnabled", Callback = function(value)
-    set_aim_enabled("Legit", value)
-end})
+-- Legit Tab
+local Legit = add_subtab(LegitTab, "General")
+local LegitAim = Legit:AddGroup("Main", Library.Icons.crosshairs)
+local legit_enabled = LegitAim:AddCheckbox({
+    Name = "Enabled",
+    Default = SilentAimSettings.LegitEnabled,
+    Flag = "LegitEnabled",
+    Callback = function(value) set_aim_enabled("Legit", value) end,
+})
 Toggles.LegitEnabled = bind_control(Toggles, "LegitEnabled", legit_enabled, SilentAimSettings.LegitEnabled)
-LegitAim:AddKeybind({Name = "Legit key", Default = Enum.KeyCode.LeftControl, Flag = "LegitEnabledKey", Callback = function()
-    Toggles.LegitEnabled:SetValue(not Toggles.LegitEnabled.Value)
-end})
-LegitAim:AddDropdown({Name = "Activation", Items = {"Always", "Right Mouse", "Left Mouse", "Touch"}, Default = SilentAimSettings.LegitActivation, Flag = "LegitActivation", Callback = function(value)
-    SilentAimSettings.LegitActivation = value
-end})
-LegitAim:AddDropdown({Name = "Legit Target Part", Items = {"Head", "HumanoidRootPart", "Random"}, Default = SilentAimSettings.LegitTargetPart, Flag = "LegitTargetPart", Callback = function(value)
-    SilentAimSettings.LegitTargetPart = value
-end})
-LegitAim:AddSlider({Name = "Smoothness", Min = 0.02, Max = 1, Default = SilentAimSettings.LegitSmoothness, Decimals = 2, Flag = "LegitSmoothness", Callback = function(value)
-    SilentAimSettings.LegitSmoothness = value
-end})
-LegitAim:AddSlider({Name = "Legit FOV", Min = 10, Max = 360, Default = SilentAimSettings.LegitFOV, Flag = "LegitFOV", Callback = function(value)
-    SilentAimSettings.LegitFOV = value
-end})
-LegitAim:AddCheckbox({Name = "Legit Team Check", Default = SilentAimSettings.LegitTeamCheck, Flag = "LegitTeamCheck", Callback = function(value)
-    SilentAimSettings.LegitTeamCheck = value
-end})
-LegitAim:AddCheckbox({Name = "Legit Visible Check", Default = SilentAimSettings.LegitVisibleCheck, Flag = "LegitVisibleCheck", Callback = function(value)
-    SilentAimSettings.LegitVisibleCheck = value
-end})
-LegitAim:AddCheckbox({Name = "Legit Prediction", Default = SilentAimSettings.LegitPrediction, Flag = "LegitPrediction", Callback = function(value)
-    SilentAimSettings.LegitPrediction = value
-end})
-LegitAim:AddSlider({Name = "Legit Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.LegitPredictionAmount, Decimals = 3, Flag = "LegitPredictionAmount", Callback = function(value)
-    SilentAimSettings.LegitPredictionAmount = value
-end})
+LegitAim:AddKeybind({
+    Name = "Activation key",
+    Default = Enum.KeyCode.E,
+    Flag = "LegitToggle",
+    Callback = function() Toggles.LegitEnabled:SetValue(not Toggles.LegitEnabled:Get()) end,
+})
+LegitAim:AddDropdown({
+    Name = "Activation",
+    Items = { "Always", "Right Mouse", "Left Mouse", "Touch" },
+    Default = SilentAimSettings.LegitActivation,
+    Flag = "LegitActivation",
+    Callback = function(value) SilentAimSettings.LegitActivation = value end,
+})
+LegitAim:AddSlider({
+    Name = "Smoothness",
+    Min = 0.02,
+    Max = 1,
+    Default = SilentAimSettings.LegitSmoothness,
+    Decimals = 2,
+    Flag = "LegitSmoothness",
+    Callback = function(value) SilentAimSettings.LegitSmoothness = value end,
+})
+LegitAim:AddSlider({
+    Name = "Field of view",
+    Min = 10,
+    Max = 360,
+    Default = SilentAimSettings.LegitFOV,
+    Flag = "LegitFOV",
+    Callback = function(value) SilentAimSettings.LegitFOV = value end,
+})
 
-local LegitTrigger = Legit:AddGroup("TriggerBot", Library.Icons.crosshairs)
-local trigger_enabled = LegitTrigger:AddCheckbox({Name = "TriggerBot Enabled", Default = SilentAimSettings.TriggerBotEnabled, Flag = "TriggerBotEnabled", Callback = function(value)
-    if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled.Value = value end
-    SilentAimSettings.TriggerBotEnabled = value
-end})
-Toggles.TriggerBotEnabled = bind_control(Toggles, "TriggerBotEnabled", trigger_enabled, SilentAimSettings.TriggerBotEnabled)
-LegitTrigger:AddKeybind({Name = "TriggerBot key", Default = Enum.KeyCode.R, Flag = "TriggerBotKey", Callback = function()
-    Toggles.TriggerBotEnabled:SetValue(not Toggles.TriggerBotEnabled.Value)
-end})
-local trigger_delay = LegitTrigger:AddSlider({Name = "Trigger Delay (ms)", Min = 0, Max = 500, Default = SilentAimSettings.TriggerBotDelay, Rounding = 0, Flag = "TriggerBotDelay", Callback = function(value)
-    SilentAimSettings.TriggerBotDelay = value
-end})
-Options.TriggerBotDelay = bind_control(Options, "TriggerBotDelay", trigger_delay, SilentAimSettings.TriggerBotDelay)
-local trigger_hit_chance = LegitTrigger:AddSlider({Name = "Trigger Hit Chance", Min = 0, Max = 100, Default = SilentAimSettings.TriggerBotHitChance, Rounding = 0, Flag = "TriggerBotHitChance", Callback = function(value)
-    SilentAimSettings.TriggerBotHitChance = value
-end})
-Options.TriggerBotHitChance = bind_control(Options, "TriggerBotHitChance", trigger_hit_chance, SilentAimSettings.TriggerBotHitChance)
-local trigger_seed = LegitTrigger:AddSlider({Name = "Trigger Random Seed", Min = 1, Max = 2147483647, Default = SilentAimSettings.TriggerBotSeed, Rounding = 0, Flag = "TriggerBotSeed", Callback = function(value)
-    SilentAimSettings.TriggerBotSeed = value
-    TriggerRandom = Random.new(value)
-end})
-Options.TriggerBotSeed = bind_control(Options, "TriggerBotSeed", trigger_seed, SilentAimSettings.TriggerBotSeed)
-local trigger_distance = LegitTrigger:AddSlider({Name = "Trigger Max Distance", Min = 50, Max = 10000, Default = SilentAimSettings.TriggerMaxDistance, Rounding = 0, Flag = "TriggerMaxDistance", Callback = function(value)
-    SilentAimSettings.TriggerMaxDistance = value
-end})
-Options.TriggerMaxDistance = bind_control(Options, "TriggerMaxDistance", trigger_distance, SilentAimSettings.TriggerMaxDistance)
-local trigger_fov = LegitTrigger:AddSlider({Name = "Trigger FOV", Description = "Screen-space radius used to select a trigger target.", Min = 5, Max = 250, Default = SilentAimSettings.TriggerFOV, Rounding = 0, Flag = "TriggerFOV", Callback = function(value)
-    SilentAimSettings.TriggerFOV = value
-end})
-Options.TriggerFOV = bind_control(Options, "TriggerFOV", trigger_fov, SilentAimSettings.TriggerFOV)
-LegitTrigger:AddDropdown({Name = "Trigger Target Part", Items = {"Head", "HumanoidRootPart"}, Default = SilentAimSettings.TriggerTargetPart, Flag = "TriggerTargetPart", Callback = function(value)
-    SilentAimSettings.TriggerTargetPart = value
-end})
-local trigger_visible = LegitTrigger:AddCheckbox({Name = "Trigger Visible Check", Default = SilentAimSettings.TriggerVisibleCheck, Flag = "TriggerVisibleCheck", Callback = function(value)
-    SilentAimSettings.TriggerVisibleCheck = value
-end})
-Toggles.TriggerVisibleCheck = bind_control(Toggles, "TriggerVisibleCheck", trigger_visible, SilentAimSettings.TriggerVisibleCheck)
-local trigger_team = LegitTrigger:AddCheckbox({Name = "Trigger Team Check", Description = "Ignore players on your team; independent from Legitbot and Ragebot team checks.", Default = SilentAimSettings.TriggerTeamCheck, Flag = "TriggerTeamCheck", Callback = function(value)
-    SilentAimSettings.TriggerTeamCheck = value
-end})
-Toggles.TriggerTeamCheck = bind_control(Toggles, "TriggerTeamCheck", trigger_team, SilentAimSettings.TriggerTeamCheck)
-local trigger_shot_silent = LegitTrigger:AddCheckbox({Name = "Silent Aim During Shot", Description = "Temporarily redirects only the fired shot to the validated trigger target.", Default = SilentAimSettings.TriggerShotSilentAim, Flag = "TriggerShotSilentAim", Callback = function(value)
-    if Toggles.TriggerShotSilentAim then Toggles.TriggerShotSilentAim.Value = value end
-    SilentAimSettings.TriggerShotSilentAim = value
-end})
-Toggles.TriggerShotSilentAim = bind_control(Toggles, "TriggerShotSilentAim", trigger_shot_silent, SilentAimSettings.TriggerShotSilentAim)
-local trigger_shot_duration = LegitTrigger:AddSlider({Name = "Shot Aim Duration (s)", Description = "How long the temporary silent-aim window stays active after a trigger shot.", Min = 0.03, Max = 0.5, Default = SilentAimSettings.TriggerShotDuration, Decimals = 2, Flag = "TriggerShotDuration", Callback = function(value)
-    SilentAimSettings.TriggerShotDuration = value
-end})
-Options.TriggerShotDuration = bind_control(Options, "TriggerShotDuration", trigger_shot_duration, SilentAimSettings.TriggerShotDuration)
-local hitsound_toggle = LegitTrigger:AddCheckbox({Name = "Hit Sound", Default = SilentAimSettings.HitSoundEnabled, Flag = "HitSoundEnabled", Callback = function(value)
-    SilentAimSettings.HitSoundEnabled = value
-end})
-Toggles.HitSoundEnabled = bind_control(Toggles, "HitSoundEnabled", hitsound_toggle, SilentAimSettings.HitSoundEnabled)
-local hitsound_volume = LegitTrigger:AddSlider({Name = "Hit Sound Volume", Min = 0, Max = 1, Default = SilentAimSettings.HitSoundVolume, Decimals = 2, Flag = "HitSoundVolume", Callback = function(value)
-    SilentAimSettings.HitSoundVolume = value
-end})
-Options.HitSoundVolume = bind_control(Options, "HitSoundVolume", hitsound_volume, SilentAimSettings.HitSoundVolume)
-
-local RageTab = Window:AddTab("Rage", Library.Icons.dagger)
-local Rage = add_subtab(RageTab, "Aimbot")
-local RageAim = Rage:AddGroup("Ragebot", Library.Icons.crosshairs)
-rage_enabled = RageAim:AddCheckbox({Name = "Rage Enabled", Default = SilentAimSettings.RageEnabled, Flag = "RageEnabled", Callback = function(value)
-    set_aim_enabled("Rage", value)
-end})
+-- Rage Tab
+local Rage = add_subtab(RageTab, "General")
+local RageAim = Rage:AddGroup("Main", Library.Icons.crosshairs)
+local rage_enabled = RageAim:AddCheckbox({
+    Name = "Enabled",
+    Default = SilentAimSettings.RageEnabled,
+    Flag = "RageEnabled",
+    Callback = function(value) set_aim_enabled("Rage", value) end,
+})
 Toggles.RageEnabled = bind_control(Toggles, "RageEnabled", rage_enabled, SilentAimSettings.RageEnabled)
-RageAim:AddKeybind({Name = "Rage key", Default = Enum.KeyCode.LeftAlt, Flag = "RageEnabledKey", Callback = function()
-    Toggles.RageEnabled:SetValue(not Toggles.RageEnabled.Value)
-end})
-RageAim:AddDropdown({Name = "Rage Target Part", Items = {"Head", "HumanoidRootPart", "Random"}, Default = SilentAimSettings.RageTargetPart, Flag = "RageTargetPart", Callback = function(value)
-    SilentAimSettings.RageTargetPart = value
-end})
-RageAim:AddDropdown({Name = "Silent Aim Method", Items = {"Raycast", "FindPartOnRay", "FindPartOnRayWithWhitelist", "FindPartOnRayWithIgnoreList", "Mouse.Hit/Target"}, Default = SilentAimSettings.RageSilentAimMethod, Flag = "RageMethod", Callback = function(value)
-    SilentAimSettings.RageSilentAimMethod = value
-end})
-RageAim:AddSlider({Name = "Rage Hit Chance", Min = 0, Max = 100, Default = SilentAimSettings.RageHitChance, Flag = "RageHitChance", Callback = function(value)
-    SilentAimSettings.RageHitChance = value
-end})
-RageAim:AddSlider({Name = "Rage FOV", Min = 10, Max = 360, Default = SilentAimSettings.RageFOV, Flag = "RageFOV", Callback = function(value)
-    SilentAimSettings.RageFOV = value
-end})
-RageAim:AddCheckbox({Name = "Rage Team Check", Default = SilentAimSettings.RageTeamCheck, Flag = "RageTeamCheck", Callback = function(value)
-    SilentAimSettings.RageTeamCheck = value
-end})
-RageAim:AddCheckbox({Name = "Rage Visible Check", Default = SilentAimSettings.RageVisibleCheck, Flag = "RageVisibleCheck", Callback = function(value)
-    SilentAimSettings.RageVisibleCheck = value
-end})
-RageAim:AddCheckbox({Name = "Rage Prediction", Default = SilentAimSettings.RagePrediction, Flag = "RagePrediction", Callback = function(value)
-    SilentAimSettings.RagePrediction = value
-end})
-RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
-    SilentAimSettings.RagePredictionAmount = value
-end})
-
-local RageEnvironment = Rage:AddGroup("Environment Manipulation", Library.Icons.ghost)
-local look_collide_enabled = RageEnvironment:AddCheckbox({Name = "Look Collide", Default = SilentAimSettings.LookCollideEnabled, Flag = "LookCollideEnabled", Callback = function(value)
-    SilentAimSettings.LookCollideEnabled = value
-    if not value then restoreLookCollide() end
-end})
-Toggles.LookCollideEnabled = bind_control(Toggles, "LookCollideEnabled", look_collide_enabled, SilentAimSettings.LookCollideEnabled)
-RageEnvironment:AddKeybind({Name = "Look Collide key", Default = Enum.KeyCode.V, Flag = "LookCollideKey", Callback = function()
-    Toggles.LookCollideEnabled:SetValue(not Toggles.LookCollideEnabled.Value)
-end})
-local look_distance = RageEnvironment:AddSlider({Name = "Look Distance", Min = 25, Max = 5000, Default = SilentAimSettings.LookCollideDistance, Rounding = 0, Flag = "LookCollideDistance", Callback = function(value)
-    SilentAimSettings.LookCollideDistance = value
-end})
-Options.LookCollideDistance = bind_control(Options, "LookCollideDistance", look_distance, SilentAimSettings.LookCollideDistance)
-
-local RageOffset = Rage:AddGroup("Player Position Offset", Library.Icons.user)
-local rage_offset_enabled = RageOffset:AddCheckbox({Name = "Offset Other Players", Default = SilentAimSettings.RageOffsetEnabled, Flag = "RageOffsetEnabled", Callback = function(value)
-    SilentAimSettings.RageOffsetEnabled = value
-    if not value then restorePlayerOffsets() end
-end})
-Toggles.RageOffsetEnabled = bind_control(Toggles, "RageOffsetEnabled", rage_offset_enabled, SilentAimSettings.RageOffsetEnabled)
-RageOffset:AddKeybind({Name = "Player Offset key", Default = Enum.KeyCode.B, Flag = "RageOffsetKey", Callback = function()
-    Toggles.RageOffsetEnabled:SetValue(not Toggles.RageOffsetEnabled.Value)
-end})
--- Mobile replacements for the primary feature hotkeys
-Window:AddMobileToggle({
-    Name = "Legit",
-    Get = function()
-        return Toggles.LegitEnabled.Value
-    end,
-    Set = function(value)
-        Toggles.LegitEnabled:SetValue(value)
-    end,
+RageAim:AddKeybind({
+    Name = "Activation key",
+    Default = Enum.KeyCode.RightAlt,
+    Flag = "RageToggle",
+    Callback = function() Toggles.RageEnabled:SetValue(not Toggles.RageEnabled:Get()) end,
+})
+RageAim:AddSlider({
+    Name = "Hit chance",
+    Min = 0,
+    Max = 100,
+    Default = SilentAimSettings.RageHitChance,
+    Flag = "RageHitChance",
+    Callback = function(value) SilentAimSettings.RageHitChance = value end,
 })
 
-Window:AddMobileToggle({
-    Name = "Rage",
-    Get = function()
-        return Toggles.RageEnabled.Value
-    end,
-    Set = function(value)
-        Toggles.RageEnabled:SetValue(value)
-    end,
-})
+-- Movement Tab
+local MoveSub = add_subtab(MoveTab, "Main")
+local MoveGroup = MoveSub:AddGroup("Movement", Library.Icons.ghost)
+MoveGroup:AddCheckbox({ Name = "Auto Bhop", Default = false, Callback = function(v) SilentAimSettings.Bhop = v end })
+MoveGroup:AddCheckbox({ Name = "Infinite Jump", Default = false, Callback = function(v) SilentAimSettings.InfiniteJump = v end })
+MoveGroup:AddCheckbox({ Name = "Speed Hack", Default = false, Callback = function(v) SilentAimSettings.SpeedHack = v end })
+MoveGroup:AddSlider({ Name = "Speed Multiplier", Min = 1, Max = 20, Default = 5, Callback = function(v) SilentAimSettings.SpeedMultiplier = v end })
 
-Window:AddMobileToggle({
-    Name = "Trigger",
-    Get = function()
-        return Toggles.TriggerBotEnabled.Value
-    end,
-    Set = function(value)
-        Toggles.TriggerBotEnabled:SetValue(value)
-    end,
-})
+-- Game Extras Tab
+local GameExtras = add_subtab(EQRTab, "The Streets")
+local EQRGroup = GameExtras:AddGroup("World Utilities", Library.Icons.hammer)
+EQRGroup:AddCheckbox({ Name = "Auto Door Open", Callback = function(v) SilentAimSettings.AutoDoors = v end })
+EQRGroup:AddCheckbox({ Name = "Auto Door Unlock", Callback = function(v) SilentAimSettings.UnlockDoors = v end })
+EQRGroup:AddCheckbox({ Name = "No Fail Lockpick", Callback = function(v) SilentAimSettings.NoFailLockpick = v end })
 
-Window:AddMobileToggle({
-    Name = "Look Collide",
-    Get = function()
-        return Toggles.LookCollideEnabled.Value
-    end,
-    Set = function(value)
-        Toggles.LookCollideEnabled:SetValue(value)
-    end,
-})
-
-Window:AddMobileToggle({
-    Name = "Player Offset",
-    Get = function()
-        return Toggles.RageOffsetEnabled.Value
-    end,
-    Set = function(value)
-        Toggles.RageOffsetEnabled:SetValue(value)
-    end,
-})
-local offset_mode = RageOffset:AddDropdown({Name = "Offset Mode", Items = {"World", "Camera"}, Default = SilentAimSettings.RageOffsetMode, Flag = "RageOffsetMode", Callback = function(value)
-    SilentAimSettings.RageOffsetMode = value
-end})
-Options.RageOffsetMode = bind_control(Options, "RageOffsetMode", offset_mode, SilentAimSettings.RageOffsetMode)
-local offset_x = RageOffset:AddSlider({Name = "Offset X", Min = -25, Max = 25, Default = SilentAimSettings.RageOffsetX, Decimals = 1, Flag = "RageOffsetX", Callback = function(value)
-    SilentAimSettings.RageOffsetX = value
-end})
-Options.RageOffsetX = bind_control(Options, "RageOffsetX", offset_x, SilentAimSettings.RageOffsetX)
-local offset_y = RageOffset:AddSlider({Name = "Offset Y", Min = -25, Max = 25, Default = SilentAimSettings.RageOffsetY, Decimals = 1, Flag = "RageOffsetY", Callback = function(value)
-    SilentAimSettings.RageOffsetY = value
-end})
-Options.RageOffsetY = bind_control(Options, "RageOffsetY", offset_y, SilentAimSettings.RageOffsetY)
-local offset_z = RageOffset:AddSlider({Name = "Offset Z", Min = -25, Max = 25, Default = SilentAimSettings.RageOffsetZ, Decimals = 1, Flag = "RageOffsetZ", Callback = function(value)
-    SilentAimSettings.RageOffsetZ = value
-end})
-Options.RageOffsetZ = bind_control(Options, "RageOffsetZ", offset_z, SilentAimSettings.RageOffsetZ)
-local offset_team_check = RageOffset:AddCheckbox({Name = "Offset Team Check", Default = SilentAimSettings.RageOffsetTeamCheck, Flag = "RageOffsetTeamCheck", Callback = function(value)
-    SilentAimSettings.RageOffsetTeamCheck = value
-end})
-Toggles.RageOffsetTeamCheck = bind_control(Toggles, "RageOffsetTeamCheck", offset_team_check, SilentAimSettings.RageOffsetTeamCheck)
-
-local VisualsTab = Window:AddTab("Visuals", Library.Icons.pallet)
-local Visuals = add_subtab(VisualsTab, "Aim Visuals")
-local VisualGroup = Visuals:AddGroup("Field Of View", Library.Icons.crosshairs)
-local visible = VisualGroup:AddCheckbox({Name = "Show FOV Circle", Default = SilentAimSettings.FOVVisible, Flag = "Visible", Callback = function(value)
-    if Toggles.Visible then Toggles.Visible.Value = value end
-    fov_circle.Visible = value
-    SilentAimSettings.FOVVisible = value
-end})
-Toggles.Visible = bind_control(Toggles, "Visible", visible, SilentAimSettings.FOVVisible)
-local color = VisualGroup:AddColorPicker({Name = "FOV Color", Default = Color3.fromRGB(54, 57, 241), Flag = "Color", Callback = function(value) if Options.Color then Options.Color.Value = value end; fov_circle.Color = value end})
-Options.Color = bind_control(Options, "Color", color, Color3.fromRGB(54, 57, 241))
-local radius = VisualGroup:AddSlider({Name = "FOV Circle Radius", Min = 0, Max = 360, Default = SilentAimSettings.FOVRadius, Flag = "Radius", Callback = function(value) if Options.Radius then Options.Radius.Value = value end; fov_circle.Radius = value; SilentAimSettings.FOVRadius = value end})
-Options.Radius = bind_control(Options, "Radius", radius, SilentAimSettings.FOVRadius)
-local fov_enabled = VisualGroup:AddCheckbox({Name = "FOV Override", Description = "Overrides the client camera field of view.", Default = SilentAimSettings.FovEnabled, Flag = "FovEnabled", Callback = function(value)
-    SilentAimSettings.FovEnabled = value
-    if Toggles.EQR_FovEnabled then Toggles.EQR_FovEnabled.Value = value end
-    if value then applyFov() else restoreFov() end
-end})
-Toggles.FovEnabled = bind_control(Toggles, "FovEnabled", fov_enabled, SilentAimSettings.FovEnabled)
-local fov_value = VisualGroup:AddSlider({Name = "Camera FOV", Description = "Camera field of view used when FOV Override is enabled.", Min = 20, Max = 120, Default = SilentAimSettings.FovValue, Rounding = 0, Flag = "FovValue", Callback = function(value)
-    SilentAimSettings.FovValue = value
-    if SilentAimSettings.FovEnabled then applyFov() end
-end})
-Options.FovValue = bind_control(Options, "FovValue", fov_value, SilentAimSettings.FovValue)
-local mouse_position = VisualGroup:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.ShowSilentAimTarget, Flag = "MousePosition", Callback = function(value)
-    if Toggles.MousePosition then Toggles.MousePosition.Value = value end
-    mouse_box.Visible = value
-    SilentAimSettings.ShowSilentAimTarget = value
-end})
-Toggles.MousePosition = bind_control(Toggles, "MousePosition", mouse_position, SilentAimSettings.ShowSilentAimTarget)
-local mouse_color = VisualGroup:AddColorPicker({Name = "Target Color", Default = Color3.fromRGB(54, 57, 241), Flag = "MouseVisualizeColor", Callback = function(value) if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end; mouse_box.Color = value end})
-Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", mouse_color, Color3.fromRGB(54, 57, 241))
-
-local Prediction = add_subtab(VisualsTab, "Prediction")
-local PredictionGroup = Prediction:AddGroup("Prediction")
-local prediction = PredictionGroup:AddCheckbox({Name = "Mouse.Hit/Target Prediction", Default = SilentAimSettings.MouseHitPrediction, Flag = "Prediction", Callback = function(value) if Toggles.Prediction then Toggles.Prediction.Value = value end; SilentAimSettings.MouseHitPrediction = value end})
-Toggles.Prediction = bind_control(Toggles, "Prediction", prediction, SilentAimSettings.MouseHitPrediction)
-local amount = PredictionGroup:AddSlider({Name = "Prediction Amount", Min = 0.165, Max = 1, Default = 0.165, Decimals = 3, Flag = "Amount", Callback = function(value)
-    if Options.Amount then Options.Amount.Value = value end
-    PredictionAmount = value
-    SilentAimSettings.MouseHitPredictionAmount = value
-end})
-Options.Amount = bind_control(Options, "Amount", amount, SilentAimSettings.MouseHitPredictionAmount)
-
-local Config = Window:AddTab("Config", Library.Icons.save)
-local ConfigSub = add_subtab(Config, "Files")
-local ConfigGroup = ConfigSub:AddGroup("Configuration")
-local config_input = ConfigGroup:AddTextbox({Name = "File name", Placeholder = "File name here", Flag = "CreateConfigTextBox", Callback = function(value) FileToSave = value end})
-Options.CreateConfigTextBox = bind_control(Options, "CreateConfigTextBox", config_input, "")
-ConfigGroup:AddButton({Name = "Create Workspace Configuration", Callback = function()
-    if FileToSave ~= "" then
-        local ok, err = pcall(UpdateFile, FileToSave)
-        if not ok then warn("[Config] save failed: " .. tostring(err)) end
-    end
-end})
-local save_dropdown = ConfigGroup:AddDropdown({Name = "Save configuration", Items = GetFiles(), Flag = "SaveConfigurationDropdown", Callback = function(value) Options.SaveConfigurationDropdown.Value = value end})
-Options.SaveConfigurationDropdown = bind_control(Options, "SaveConfigurationDropdown", save_dropdown, nil)
-ConfigGroup:AddButton({Name = "Save Selected Workspace Config", Callback = function()
-    local name = Options.SaveConfigurationDropdown.Value
-    if name then
-        local ok, err = pcall(UpdateFile, name)
-        if not ok then warn("[Config] save failed: " .. tostring(err)) end
-    end
-end})
-local load_dropdown = ConfigGroup:AddDropdown({Name = "Load configuration", Items = GetFiles(), Flag = "LoadConfigurationDropdown", Callback = function(value) Options.LoadConfigurationDropdown.Value = value end})
-Options.LoadConfigurationDropdown = bind_control(Options, "LoadConfigurationDropdown", load_dropdown, nil)
-ConfigGroup:AddButton({Name = "Refresh Workspace Configs", Callback = function()
-    local files = GetFiles()
-    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
-    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
-end})
-ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
-    local file_name = Options.LoadConfigurationDropdown.Value
-    if file_name and table.find(GetFiles(), file_name) then
-        local ok, err = pcall(LoadFile, file_name)
-        if not ok then warn("[Config] load failed: " .. tostring(err)); return end
-        if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
-        if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
-        if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
-        if Toggles.TriggerShotSilentAim then Toggles.TriggerShotSilentAim:SetValue(SilentAimSettings.TriggerShotSilentAim) end
-        if Toggles.LookCollideEnabled then Toggles.LookCollideEnabled:SetValue(SilentAimSettings.LookCollideEnabled) end
-        if Toggles.RageOffsetEnabled then Toggles.RageOffsetEnabled:SetValue(SilentAimSettings.RageOffsetEnabled) end
-        if Toggles.RageOffsetTeamCheck then Toggles.RageOffsetTeamCheck:SetValue(SilentAimSettings.RageOffsetTeamCheck) end
-        if Toggles.FovEnabled then Toggles.FovEnabled:SetValue(SilentAimSettings.FovEnabled) end
-        if Toggles.EQR_FovEnabled then Toggles.EQR_FovEnabled:SetValue(SilentAimSettings.FovEnabled) end
-        if Toggles.WorldFullBright then Toggles.WorldFullBright:SetValue(SilentAimSettings.FullBrightEnabled) end
-        if Toggles.WorldFogEnabled then Toggles.WorldFogEnabled:SetValue(SilentAimSettings.WorldFogEnabled) end
-        if Toggles.WorldColorCorrection then Toggles.WorldColorCorrection:SetValue(SilentAimSettings.WorldColorCorrectionEnabled) end
-        if Toggles.WorldAtmosphere then Toggles.WorldAtmosphere:SetValue(SilentAimSettings.WorldAtmosphereEnabled) end
-        if Options.WorldTint then
-            Options.WorldTint:SetValue(Color3.new(
-                SilentAimSettings.WorldTintR or 1,
-                SilentAimSettings.WorldTintG or 1,
-                SilentAimSettings.WorldTintB or 1
-            ))
-        end
-        if Options.TriggerBotDelay then Options.TriggerBotDelay:SetValue(SilentAimSettings.TriggerBotDelay) end
-        if Options.TriggerBotHitChance then Options.TriggerBotHitChance:SetValue(SilentAimSettings.TriggerBotHitChance) end
-        if Options.TriggerBotSeed then Options.TriggerBotSeed:SetValue(SilentAimSettings.TriggerBotSeed) end
-        if Options.TriggerMaxDistance then Options.TriggerMaxDistance:SetValue(SilentAimSettings.TriggerMaxDistance) end
-        if Options.TriggerFOV then Options.TriggerFOV:SetValue(SilentAimSettings.TriggerFOV) end
-        if Options.TriggerShotDuration then Options.TriggerShotDuration:SetValue(SilentAimSettings.TriggerShotDuration) end
-        if Options.HitSoundVolume then Options.HitSoundVolume:SetValue(SilentAimSettings.HitSoundVolume) end
-        if Toggles.TriggerVisibleCheck then Toggles.TriggerVisibleCheck:SetValue(SilentAimSettings.TriggerVisibleCheck) end
-        if Toggles.HitSoundEnabled then Toggles.HitSoundEnabled:SetValue(SilentAimSettings.HitSoundEnabled) end
-        if Options.LookCollideDistance then Options.LookCollideDistance:SetValue(SilentAimSettings.LookCollideDistance) end
-        if Options.RageOffsetMode then Options.RageOffsetMode:SetValue(SilentAimSettings.RageOffsetMode) end
-        if Options.RageOffsetX then Options.RageOffsetX:SetValue(SilentAimSettings.RageOffsetX) end
-        if Options.RageOffsetY then Options.RageOffsetY:SetValue(SilentAimSettings.RageOffsetY) end
-        if Options.RageOffsetZ then Options.RageOffsetZ:SetValue(SilentAimSettings.RageOffsetZ) end
-        TriggerRandom = Random.new(SilentAimSettings.TriggerBotSeed)
-        Toggles.Visible:SetValue(SilentAimSettings.FOVVisible)
-        Options.Radius:SetValue(SilentAimSettings.FOVRadius)
-        Toggles.MousePosition:SetValue(SilentAimSettings.ShowSilentAimTarget)
-        Toggles.Prediction:SetValue(SilentAimSettings.MouseHitPrediction)
-        Options.Amount:SetValue(SilentAimSettings.MouseHitPredictionAmount)
-    end
-end})
-
-local ConfigBrowser = add_subtab(Config, "Browser")
-local BrowserGroup = ConfigBrowser:AddGroup("Workspace Config Browser", Library.Icons.user)
-BrowserGroup:AddLabel("Configurations are plain .lua files in the executor workspace root.")
-local BrowserUrl = ""
-local browser_url = BrowserGroup:AddTextbox({Name = "Config name", Placeholder = "config name", Flag = "LocalConfigName", Callback = function(value) BrowserUrl = value end})
-Options.LocalConfigName = bind_control(Options, "LocalConfigName", browser_url, "")
-local browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Configs", Items = GetFiles(), Flag = "WorkspaceSavedConfig", Callback = function(value) Options.WorkspaceSavedConfig.Value = value end})
-Options.WorkspaceSavedConfig = bind_control(Options, "WorkspaceSavedConfig", browser_dropdown, nil)
-BrowserGroup:AddButton({Name = "Refresh Saved Links", Callback = function()
-    local files = GetFiles()
-    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
-    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
-    if browser_dropdown.SetValues then browser_dropdown:SetValues(files) end
-end})
-BrowserGroup:AddButton({Name = "Load Name / Selected Config", Callback = function()
-    local target = BrowserUrl ~= "" and BrowserUrl or Options.WorkspaceSavedConfig.Value
-    if target then
-        local ok, err = pcall(LoadFile, target)
-        if not ok then warn("[Config Browser] load failed: " .. tostring(err)) end
-    end
-end})
-
--- EQR feature core: load only the feature implementations via readfile and omit legacy UI.
+-- EQR Core Loader
 local function load_eqr_core()
     local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/eqr.luau")
     local core_start = source:find("NO FAIL LOCKPICK", 1, true)
@@ -1210,22 +984,17 @@ local function load_eqr_core()
         local activeBinds = activeBinds or {}
     ]]
     local core = prefix .. "\n" .. source:sub(core_start, ui_start - 1)
-    -- Export EQR feature entry points into the shared runtime environment.
     core = core:gsub("local function ([_%a][_%w]*)", "function %1")
     local chunk, compile_error = loadstring(core)
     assert(chunk, "EQR core compile error: " .. tostring(compile_error))
-    local runtime_environment = (getgenv and getgenv()) or _G
-    if setfenv then setfenv(chunk, runtime_environment) end
+    if setfenv then setfenv(chunk, env) end
     return chunk()
 end
 
-local EQRTab = Window:AddTab("EQR", Library.Icons.hammer)
-local IntegratedVisualsTab
 local eqr_loaded, eqr_error = pcall(load_eqr_core)
-local feature_environment = (getgenv and getgenv()) or _G
-if type(feature_environment.Invis_Enable) ~= "function" or type(feature_environment.Invis_Disable) ~= "function" then
+if type(env.Invis_Enable) ~= "function" or type(env.Invis_Disable) ~= "function" then
     local invisibility_state = {}
-    local function fallback_invis_enable()
+    env.Invis_Enable = env.Invis_Enable or function()
         local character = LocalPlayer.Character
         if not character then return end
         table.clear(invisibility_state)
@@ -1239,7 +1008,7 @@ if type(feature_environment.Invis_Enable) ~= "function" or type(feature_environm
             end
         end
     end
-    local function fallback_invis_disable()
+    env.Invis_Disable = env.Invis_Disable or function()
         for object, transparency in pairs(invisibility_state) do
             if object and object.Parent then
                 if object:IsA("BasePart") then object.LocalTransparencyModifier = transparency
@@ -1248,63 +1017,85 @@ if type(feature_environment.Invis_Enable) ~= "function" or type(feature_environm
         end
         table.clear(invisibility_state)
     end
-    feature_environment.Invis_Enable = feature_environment.Invis_Enable or fallback_invis_enable
-    feature_environment.Invis_Disable = feature_environment.Invis_Disable or fallback_invis_disable
 end
+
 if not eqr_loaded then
     warn("[EQR] feature core failed to load: " .. tostring(eqr_error))
-    local EQRStatus = EQRTab:AddSubtab("Status")
+    local EQRStatus = add_subtab(EQRTab, "Status")
     EQRStatus:AddGroup("Load error"):AddLabel("EQR failed: " .. tostring(eqr_error):sub(1, 180))
 else
-    local EQRMovement = EQRTab:AddSubtab("Movement")
-    local EQRVisuals = EQRTab:AddSubtab("Visuals")
-    local EQRMisc = EQRTab:AddSubtab("Utilities")
+    local EQRMovement = add_subtab(EQRTab, "Movement")
+    local EQRVisuals = add_subtab(EQRTab, "Visuals")
+    local EQRMisc = add_subtab(EQRTab, "Utilities")
 
-    local eqr_states = {}
     local function eqr_toggle(group, name, enable_name, disable_name, description)
-        eqr_states[name] = false
-        local checkbox = group:AddCheckbox({Name = name, Description = description, Flag = "eqr_" .. name:gsub("%W", "_"), Callback = function(value)
-            local fn_name = value and enable_name or disable_name
-            local runtime_environment = (getgenv and getgenv()) or _G
-            local fn = runtime_environment[fn_name] or _G[fn_name]
-            if type(fn) ~= "function" then
-                warn("[EQR] missing feature function: " .. fn_name)
-                return
-            end
-            local ok, err = pcall(fn)
-            if not ok then warn("[EQR] " .. name .. ": " .. tostring(err)) end
-            eqr_states[name] = value
-        end})
-        group:AddKeybind({Name = name .. " key", Description = "Toggle " .. name .. " with this key.", Flag = "eqr_key_" .. name:gsub("%W", "_"), Callback = function()
-            checkbox:Set(not checkbox:Get())
-        end})
+        local checkbox = group:AddCheckbox({
+            Name = name,
+            Description = description,
+            Flag = "eqr_" .. name:gsub("%W", "_"),
+            Callback = function(value)
+                local fn_name = value and enable_name or disable_name
+                local fn = env[fn_name] or _G[fn_name]
+                if type(fn) ~= "function" then
+                    warn("[EQR] missing feature function: " .. fn_name)
+                    return
+                end
+                local ok, err = pcall(fn)
+                if not ok then warn("[EQR] " .. name .. ": " .. tostring(err)) end
+            end,
+        })
+        group:AddKeybind({
+            Name = name .. " key",
+            Description = "Toggle " .. name .. " with this key.",
+            Flag = "eqr_key_" .. name:gsub("%W", "_"),
+            Callback = function()
+                if checkbox.Set and checkbox.Get then
+                    checkbox:Set(not checkbox:Get())
+                end
+            end,
+        })
     end
 
     local movement_group = EQRMovement:AddGroup("Movement", Library.Icons.ghost)
     eqr_toggle(movement_group, "Noclip", "Noclip_Enable", "Noclip_Disable", "Disables local character collision with nearby world geometry.")
     eqr_toggle(movement_group, "Infinite Stamina", "InfiniteStamina_Enable", "InfiniteStamina_Disable", "Keeps stamina from depleting while it is used.")
     eqr_toggle(movement_group, "Invisibility", "Invis_Enable", "Invis_Disable", "Hides the local character on the client while enabled.")
-    
+
     local visuals_group = EQRVisuals:AddGroup("Camera", Library.Icons.pallet)
-    local eqr_fov = visuals_group:AddCheckbox({Name = "FOV", Description = "Overrides the client camera field of view.", Default = SilentAimSettings.FovEnabled, Flag = "eqr_fov_enabled", Callback = function(value)
-        SilentAimSettings.FovEnabled = value
-        if Toggles.FovEnabled then Toggles.FovEnabled.Value = value end
-        if value then applyFov() else restoreFov() end
-    end})
+    local eqr_fov = visuals_group:AddCheckbox({
+        Name = "FOV",
+        Description = "Overrides the client camera field of view.",
+        Default = SilentAimSettings.FovEnabled,
+        Flag = "eqr_fov_enabled",
+        Callback = function(value)
+            SilentAimSettings.FovEnabled = value
+            if Toggles.FovEnabled then Toggles.FovEnabled.Value = value end
+            if value then applyFov() else restoreFov() end
+        end,
+    })
     Toggles.EQR_FovEnabled = bind_control(Toggles, "EQR_FovEnabled", eqr_fov, SilentAimSettings.FovEnabled)
-    visuals_group:AddSlider({Name = "FOV Value", Description = "Camera field of view in degrees.", Min = 20, Max = 120, Default = SilentAimSettings.FovValue, Rounding = 0, Flag = "eqr_fov_value", Callback = function(value)
-        SilentAimSettings.FovValue = value
-        if SilentAimSettings.FovEnabled then applyFov() end
-    end})
+    visuals_group:AddSlider({
+        Name = "FOV Value",
+        Description = "Camera field of view in degrees.",
+        Min = 20,
+        Max = 120,
+        Default = SilentAimSettings.FovValue,
+        Rounding = 0,
+        Flag = "eqr_fov_value",
+        Callback = function(value)
+            SilentAimSettings.FovValue = value
+            if SilentAimSettings.FovEnabled then applyFov() end
+        end,
+    })
 
     local misc_group = EQRMisc:AddGroup("Utilities", Library.Icons.code)
     eqr_toggle(misc_group, "No Recoil", "NoRecoil_Enable", "NoRecoil_Disable", "Removes supported weapon recoil while enabled.")
     eqr_toggle(misc_group, "Auto Pickup Money", "AutoPickupMoney_Enable", "AutoPickupMoney_Disable", "Automatically collects nearby supported money objects.")
     eqr_toggle(misc_group, "No Fail Lockpick", "NoFailLockpick_Enable", "NoFailLockpick_Disable", "Stops lockpicking checks from causing a failed attempt.")
     eqr_toggle(misc_group, "Auto Unlock Doors", "UnlockNearbyDoors_Enable", "UnlockNearbyDoors_Disable", "Attempts to unlock supported doors near the local character.")
-
 end
 
+-- Auto Erad Core Loader
 local function load_autoerad_core()
     local source = http_get("https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/autoerad.luau")
     local ui_start = source:find("-- DRAGGABLE UI", 1, true)
@@ -1313,168 +1104,138 @@ local function load_autoerad_core()
     body = body:gsub("local Config = (%b{})", "local Config = %1; _G.AutoErad_Config = Config", 1)
     local chunk, compile_error = loadstring(body)
     assert(chunk, "Auto Eradicator compile error: " .. tostring(compile_error))
-    local runtime_environment = (getgenv and getgenv()) or _G
-    if setfenv then setfenv(chunk, runtime_environment) end
+    if setfenv then setfenv(chunk, env) end
     return chunk()
 end
 
 local autoerad_loaded, autoerad_error = pcall(load_autoerad_core)
 
 local ExternalTab = Window:AddTab("Extras", Library.Icons.user)
-local AutoEradSubtab = ExternalTab:AddSubtab("Auto Erad")
-local ESPSubtab = VisualsTab:AddSubtab("ESP")
-local WorldTab = Window:AddTab("World", Library.Icons.pallet)
-local WorldGeneral = WorldTab:AddSubtab("Visuals")
+local AutoEradSubtab = add_subtab(ExternalTab, "Auto Erad")
+local ESPSubtab = add_subtab(VisualsTab, "ESP")
+
+-- World Tab (single instance, no shadowing)
+local WorldGeneral = add_subtab(WorldTab, "Visuals")
 local WorldLightingGroup = WorldGeneral:AddGroup("Lighting", Library.Icons.pallet)
 
-local world_fullbright = WorldLightingGroup:AddCheckbox({Name = "Full Bright", Description = "Raises local lighting and ambient brightness for better visibility.", Default = SilentAimSettings.FullBrightEnabled, Flag = "world_fullbright", Callback = function(value)
-    SilentAimSettings.FullBrightEnabled = value
-    applyWorldVisuals()
-end})
-Toggles.WorldFullBright = bind_control(Toggles, "WorldFullBright", world_fullbright, SilentAimSettings.FullBrightEnabled)
-WorldLightingGroup:AddKeybind({Name = "Full Bright key", Description = "Toggle Full Bright with this key.", Default = Enum.KeyCode.P, Flag = "world_fullbright_key", Callback = function()
-    Toggles.WorldFullBright:SetValue(not Toggles.WorldFullBright.Value)
-end})
-Window:AddMobileToggle({
+local world_fullbright = WorldLightingGroup:AddCheckbox({
     Name = "Full Bright",
-    Get = function()
-        return Toggles.WorldFullBright.Value
-    end,
-    Set = function(value)
-        Toggles.WorldFullBright:SetValue(value)
+    Description = "Raises local lighting and ambient brightness for better visibility.",
+    Default = SilentAimSettings.FullBrightEnabled,
+    Flag = "world_fullbright",
+    Callback = function(value)
+        SilentAimSettings.FullBrightEnabled = value
+        applyWorldVisuals()
     end,
 })
-
-WorldLightingGroup:AddSlider({Name = "Brightness", Description = "Local scene brightness used by Full Bright.", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(value)
-    SilentAimSettings.WorldBrightness = value
-    applyWorldVisuals()
-end})
-WorldLightingGroup:AddSlider({Name = "Clock Time", Description = "Local time of day used by Full Bright.", Min = 0, Max = 24, Default = SilentAimSettings.WorldClockTime, Decimals = 1, Flag = "world_clock_time", Callback = function(value)
-    SilentAimSettings.WorldClockTime = value
-    applyWorldVisuals()
-end})
-WorldLightingGroup:AddSlider({Name = "Ambient", Description = "Ambient and outdoor ambient light strength.", Min = 0, Max = 1, Default = SilentAimSettings.WorldAmbient, Decimals = 2, Flag = "world_ambient", Callback = function(value)
-    SilentAimSettings.WorldAmbient = value
-    applyWorldVisuals()
-end})
-WorldLightingGroup:AddSlider({Name = "Exposure", Description = "Local exposure compensation for the camera.", Min = -3, Max = 3, Default = SilentAimSettings.WorldExposure, Decimals = 2, Flag = "world_exposure", Callback = function(value)
-    SilentAimSettings.WorldExposure = value
-    applyWorldVisuals()
-end})
-
-local WorldPostGroup = WorldGeneral:AddGroup("Post Processing", Library.Icons.pallet)
-local world_color = WorldPostGroup:AddCheckbox({Name = "Color Correction", Description = "Applies a local saturation, contrast, and tint profile.", Default = SilentAimSettings.WorldColorCorrectionEnabled, Flag = "world_color_correction", Callback = function(value)
-    SilentAimSettings.WorldColorCorrectionEnabled = value
-    applyWorldVisuals()
-end})
-Toggles.WorldColorCorrection = bind_control(Toggles, "WorldColorCorrection", world_color, SilentAimSettings.WorldColorCorrectionEnabled)
-local world_tint = WorldPostGroup:AddColorPicker({Name = "World Tint", Default = Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1), Flag = "world_tint", Callback = function(value)
-    SilentAimSettings.WorldTintR = value.R
-    SilentAimSettings.WorldTintG = value.G
-    SilentAimSettings.WorldTintB = value.B
-    applyWorldVisuals()
-end})
-Options.WorldTint = bind_control(Options, "WorldTint", world_tint, Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1))
-WorldPostGroup:AddSlider({Name = "Saturation", Description = "Color intensity applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldSaturation, Decimals = 2, Flag = "world_saturation", Callback = function(value)
-    SilentAimSettings.WorldSaturation = value
-    applyWorldVisuals()
-end})
-WorldPostGroup:AddSlider({Name = "Contrast", Description = "Local contrast applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldContrast, Decimals = 2, Flag = "world_contrast", Callback = function(value)
-    SilentAimSettings.WorldContrast = value
-    applyWorldVisuals()
-end})
-
-local WorldAtmosphereGroup = WorldGeneral:AddGroup("Atmosphere", Library.Icons.ghost)
-local world_atmosphere = WorldAtmosphereGroup:AddCheckbox({Name = "Custom Atmosphere", Description = "Adds a local atmosphere effect without modifying the game source.", Default = SilentAimSettings.WorldAtmosphereEnabled, Flag = "world_atmosphere", Callback = function(value)
-    SilentAimSettings.WorldAtmosphereEnabled = value
-    applyWorldVisuals()
-end})
-Toggles.WorldAtmosphere = bind_control(Toggles, "WorldAtmosphere", world_atmosphere, SilentAimSettings.WorldAtmosphereEnabled)
-WorldAtmosphereGroup:AddSlider({Name = "Density", Min = 0, Max = 1, Default = SilentAimSettings.WorldAtmosphereDensity, Decimals = 2, Flag = "world_atmosphere_density", Callback = function(value)
-    SilentAimSettings.WorldAtmosphereDensity = value
-    applyWorldVisuals()
-end})
-WorldAtmosphereGroup:AddSlider({Name = "Haze", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereHaze, Decimals = 2, Flag = "world_atmosphere_haze", Callback = function(value)
-    SilentAimSettings.WorldAtmosphereHaze = value
-    applyWorldVisuals()
-end})
-WorldAtmosphereGroup:AddSlider({Name = "Glare", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereGlare, Decimals = 2, Flag = "world_atmosphere_glare", Callback = function(value)
-    SilentAimSettings.WorldAtmosphereGlare = value
-    applyWorldVisuals()
-end})
-
-local WorldFogGroup = WorldGeneral:AddGroup("Fog", Library.Icons.ghost)
-local world_fog = WorldFogGroup:AddCheckbox({Name = "Custom Fog", Description = "Overrides the local fog start and end distances.", Default = SilentAimSettings.WorldFogEnabled, Flag = "world_fog_enabled", Callback = function(value)
-    SilentAimSettings.WorldFogEnabled = value
-    applyWorldVisuals()
-end})
-Toggles.WorldFogEnabled = bind_control(Toggles, "WorldFogEnabled", world_fog, SilentAimSettings.WorldFogEnabled)
-WorldFogGroup:AddSlider({Name = "Fog Start", Description = "Distance at which world fog begins.", Min = 0, Max = 5000, Default = SilentAimSettings.WorldFogStart, Rounding = 0, Flag = "world_fog_start", Callback = function(value)
-    SilentAimSettings.WorldFogStart = value
-    applyWorldVisuals()
-end})
-WorldFogGroup:AddSlider({Name = "Fog End", Description = "Distance at which world fog reaches full density.", Min = 1, Max = 10000, Default = SilentAimSettings.WorldFogEnd, Rounding = 0, Flag = "world_fog_end", Callback = function(value)
-    SilentAimSettings.WorldFogEnd = value
-    applyWorldVisuals()
-end})
-
-local function get_runtime_value(name)
-    local runtime_environment = (getgenv and getgenv()) or _G
-    return runtime_environment[name] or _G[name]
+Toggles.WorldFullBright = bind_control(Toggles, "WorldFullBright", world_fullbright, SilentAimSettings.FullBrightEnabled)
+WorldLightingGroup:AddKeybind({
+    Name = "Full Bright key",
+    Description = "Toggle Full Bright with this key.",
+    Default = Enum.KeyCode.P,
+    Flag = "world_fullbright_key",
+    Callback = function() Toggles.WorldFullBright:SetValue(not Toggles.WorldFullBright:Get()) end,
+})
+if Window.AddMobileToggle then
+    Window:AddMobileToggle({
+        Name = "Full Bright",
+        Get = function() return Toggles.WorldFullBright:Get() end,
+        Set = function(value) Toggles.WorldFullBright:SetValue(value) end,
+    })
 end
 
-local function add_bound_checkbox(group, name, flag, initial, callback)
-    local control = group:AddCheckbox({
-        Name = name,
-        Flag = flag,
-        Default = initial,
-        Callback = callback,
-    })
+WorldLightingGroup:AddCheckbox({ Name = "Night Mode", Default = SilentAimSettings.NightMode, Callback = applyNightMode })
+WorldLightingGroup:AddCheckbox({ Name = "Watermark", Default = SilentAimSettings.Watermark, Callback = function(v) SilentAimSettings.Watermark = v end })
+WorldLightingGroup:AddSlider({ Name = "Brightness", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(v) SilentAimSettings.WorldBrightness = v; applyWorldVisuals() end })
+WorldLightingGroup:AddSlider({ Name = "Clock Time", Min = 0, Max = 24, Default = SilentAimSettings.WorldClockTime, Decimals = 1, Flag = "world_clock_time", Callback = function(v) SilentAimSettings.WorldClockTime = v; applyWorldVisuals() end })
+WorldLightingGroup:AddSlider({ Name = "Ambient", Min = 0, Max = 1, Default = SilentAimSettings.WorldAmbient, Decimals = 2, Flag = "world_ambient", Callback = function(v) SilentAimSettings.WorldAmbient = v; applyWorldVisuals() end })
+WorldLightingGroup:AddSlider({ Name = "Exposure", Min = -3, Max = 3, Default = SilentAimSettings.WorldExposure, Decimals = 2, Flag = "world_exposure", Callback = function(v) SilentAimSettings.WorldExposure = v; applyWorldVisuals() end })
 
+local WorldPostGroup = WorldGeneral:AddGroup("Post Processing", Library.Icons.pallet)
+local world_color = WorldPostGroup:AddCheckbox({
+    Name = "Color Correction",
+    Default = SilentAimSettings.WorldColorCorrectionEnabled,
+    Flag = "world_color_correction",
+    Callback = function(v) SilentAimSettings.WorldColorCorrectionEnabled = v; applyWorldVisuals() end,
+})
+Toggles.WorldColorCorrection = bind_control(Toggles, "WorldColorCorrection", world_color, SilentAimSettings.WorldColorCorrectionEnabled)
+local world_tint = WorldPostGroup:AddColorPicker({
+    Name = "World Tint",
+    Default = Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1),
+    Flag = "world_tint",
+    Callback = function(v)
+        SilentAimSettings.WorldTintR, SilentAimSettings.WorldTintG, SilentAimSettings.WorldTintB = v.R, v.G, v.B
+        applyWorldVisuals()
+    end,
+})
+Options.WorldTint = bind_control(Options, "WorldTint", world_tint, Color3.new(1, 1, 1))
+WorldPostGroup:AddSlider({ Name = "Saturation", Min = -1, Max = 1, Default = SilentAimSettings.WorldSaturation, Decimals = 2, Flag = "world_saturation", Callback = function(v) SilentAimSettings.WorldSaturation = v; applyWorldVisuals() end })
+WorldPostGroup:AddSlider({ Name = "Contrast", Min = -1, Max = 1, Default = SilentAimSettings.WorldContrast, Decimals = 2, Flag = "world_contrast", Callback = function(v) SilentAimSettings.WorldContrast = v; applyWorldVisuals() end })
+
+local WorldAtmosphereGroup = WorldGeneral:AddGroup("Atmosphere", Library.Icons.ghost)
+local world_atmosphere = WorldAtmosphereGroup:AddCheckbox({
+    Name = "Custom Atmosphere",
+    Default = SilentAimSettings.WorldAtmosphereEnabled,
+    Flag = "world_atmosphere",
+    Callback = function(v) SilentAimSettings.WorldAtmosphereEnabled = v; applyWorldVisuals() end,
+})
+Toggles.WorldAtmosphere = bind_control(Toggles, "WorldAtmosphere", world_atmosphere, SilentAimSettings.WorldAtmosphereEnabled)
+WorldAtmosphereGroup:AddSlider({ Name = "Density", Min = 0, Max = 1, Default = SilentAimSettings.WorldAtmosphereDensity, Decimals = 2, Flag = "world_atmosphere_density", Callback = function(v) SilentAimSettings.WorldAtmosphereDensity = v; applyWorldVisuals() end })
+WorldAtmosphereGroup:AddSlider({ Name = "Haze", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereHaze, Decimals = 2, Flag = "world_atmosphere_haze", Callback = function(v) SilentAimSettings.WorldAtmosphereHaze = v; applyWorldVisuals() end })
+WorldAtmosphereGroup:AddSlider({ Name = "Glare", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereGlare, Decimals = 2, Flag = "world_atmosphere_glare", Callback = function(v) SilentAimSettings.WorldAtmosphereGlare = v; applyWorldVisuals() end })
+
+local WorldFogGroup = WorldGeneral:AddGroup("Fog", Library.Icons.ghost)
+local world_fog = WorldFogGroup:AddCheckbox({
+    Name = "Custom Fog",
+    Default = SilentAimSettings.WorldFogEnabled,
+    Flag = "world_fog_enabled",
+    Callback = function(v) SilentAimSettings.WorldFogEnabled = v; applyWorldVisuals() end,
+})
+Toggles.WorldFogEnabled = bind_control(Toggles, "WorldFogEnabled", world_fog, SilentAimSettings.WorldFogEnabled)
+WorldFogGroup:AddSlider({ Name = "Fog Start", Min = 0, Max = 5000, Default = SilentAimSettings.WorldFogStart, Rounding = 0, Flag = "world_fog_start", Callback = function(v) SilentAimSettings.WorldFogStart = v; applyWorldVisuals() end })
+WorldFogGroup:AddSlider({ Name = "Fog End", Min = 1, Max = 10000, Default = SilentAimSettings.WorldFogEnd, Rounding = 0, Flag = "world_fog_end", Callback = function(v) SilentAimSettings.WorldFogEnd = v; applyWorldVisuals() end })
+
+-- Config Tab
+local ConfigSub = add_subtab(ConfigTab, "Files")
+local ConfigGroup = ConfigSub:AddGroup("Configuration", Library.Icons.save)
+local config_name = "default"
+if ConfigGroup.AddTextbox then
+    ConfigGroup:AddTextbox({ Name = "Config Name", Default = config_name, Callback = function(v) config_name = v end })
+end
+if ConfigGroup.AddButton then
+    ConfigGroup:AddButton({ Name = "Save Config", Callback = function() pcall(UpdateFile, config_name, Library) end })
+    ConfigGroup:AddButton({ Name = "Load Config", Callback = function() pcall(LoadFile, config_name, Library) end })
+end
+
+-- Bound checkbox helper
+local function add_bound_checkbox(group, name, flag, initial, callback)
+    local control = group:AddCheckbox({ Name = name, Flag = flag, Default = initial, Callback = callback })
     group:AddKeybind({
         Name = name .. " key",
         Flag = flag .. "_key",
         Callback = function()
-            control:Set(not control:Get())
+            if control.Set and control.Get then control:Set(not control:Get()) end
         end,
     })
-
-    Window:AddMobileToggle({
-        Name = name,
-        Get = function()
-            return control:Get()
-        end,
-        Set = function(value)
-            control:Set(value)
-        end,
-    })
-
+    if Window.AddMobileToggle then
+        Window:AddMobileToggle({
+            Name = name,
+            Get = function() return control.Get and control:Get() or false end,
+            Set = function(value) if control.Set then control:Set(value) end end,
+        })
+    end
     return control
 end
 
+-- ESP
 local esp = {
-    Enabled = false,
-    Box = true,
-    CornerBox = false,
-    Name = true,
-    TeamText = false,
-    Weapon = false,
-    Health = true,
-    HealthText = false,
-    Distance = true,
-    Tracer = false,
-    Skeleton = false,
-    OffscreenArrows = false,
-    Chams = false,
-    TeamCheck = false,
-    VisibleCheck = false,
-    MaxDistance = 1000,
-    TextSize = 13,
-    BoxColor = Color3.fromRGB(0, 220, 170),
-    NameColor = Color3.fromRGB(255, 255, 255),
-    DistanceColor = Color3.fromRGB(190, 205, 215),
-    TracerColor = Color3.fromRGB(0, 220, 170),
-    ChamsColor = Color3.fromRGB(0, 220, 170)
+    Enabled = false, Box = true, CornerBox = false, Name = true, TeamText = false, Weapon = false,
+    Health = true, HealthText = false, Distance = true, Tracer = false, Skeleton = false,
+    OffscreenArrows = false, Chams = false, TeamCheck = false, VisibleCheck = false,
+    MaxDistance = 1000, TextSize = 13,
+    BoxColor = Color3.fromRGB(0, 220, 170), NameColor = Color3.fromRGB(255, 255, 255),
+    DistanceColor = Color3.fromRGB(190, 205, 215), TracerColor = Color3.fromRGB(0, 220, 170),
+    ChamsColor = Color3.fromRGB(0, 220, 170),
 }
 local esp_entries = {}
 
@@ -1486,31 +1247,19 @@ end
 
 local function esp_entry(player)
     local entry = {
-        box = esp_object("Square"),
-        name = esp_object("Text"),
-        distance = esp_object("Text"),
-        team = esp_object("Text"),
-        weapon = esp_object("Text"),
-        health = esp_object("Line"),
-        tracer = esp_object("Line"),
-        corner = {},
-        skeleton = {},
-        arrow = esp_object("Triangle"),
-        highlight = nil,
-        player = player
+        box = esp_object("Square"), name = esp_object("Text"), distance = esp_object("Text"),
+        team = esp_object("Text"), weapon = esp_object("Text"), health = esp_object("Line"),
+        tracer = esp_object("Line"), corner = {}, skeleton = {}, arrow = esp_object("Triangle"),
+        highlight = nil, player = player,
     }
     for _ = 1, 8 do table.insert(entry.corner, esp_object("Line")) end
     for _ = 1, 6 do table.insert(entry.skeleton, esp_object("Line")) end
     entry.box.Filled = false
     entry.box.Thickness = 1
-    entry.name.Center = true
-    entry.name.Outline = true
-    entry.distance.Center = true
-    entry.distance.Outline = true
-    entry.team.Center = true
-    entry.team.Outline = true
-    entry.weapon.Center = true
-    entry.weapon.Outline = true
+    for _, lbl in ipairs({ entry.name, entry.distance, entry.team, entry.weapon }) do
+        lbl.Center = true
+        lbl.Outline = true
+    end
     entry.health.Thickness = 3
     entry.tracer.Thickness = 1
     esp_entries[player] = entry
@@ -1518,8 +1267,8 @@ local function esp_entry(player)
 end
 
 local function hide_esp_entry(entry)
-    for _, object in pairs(entry) do
-        if typeof(object) == "userdata" then
+    for key, object in pairs(entry) do
+        if key ~= "player" and key ~= "corner" and key ~= "skeleton" and key ~= "highlight" and object then
             pcall(function() object.Visible = false end)
         end
     end
@@ -1532,8 +1281,11 @@ local function remove_esp_entry(player)
     local entry = esp_entries[player]
     if not entry then return end
     for key, object in pairs(entry) do
-        if key ~= "player" and key ~= "corner" and key ~= "skeleton" and object then pcall(function() object:Remove() end) end
+        if key ~= "player" and key ~= "corner" and key ~= "skeleton" and key ~= "highlight" and object then
+            pcall(function() object:Remove() end)
+        end
     end
+    if entry.highlight then pcall(function() entry.highlight:Destroy() end) end
     for _, line in ipairs(entry.corner) do pcall(function() line:Remove() end) end
     for _, line in ipairs(entry.skeleton) do pcall(function() line:Remove() end) end
     esp_entries[player] = nil
@@ -1542,9 +1294,8 @@ end
 local function esp_visible(character, origin, target)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = {LocalPlayer.Character, character}
-    local result = workspace:Raycast(origin, target - origin, params)
-    return result == nil
+    params.FilterDescendantsInstances = { LocalPlayer.Character, character }
+    return workspace:Raycast(origin, target - origin, params) == nil
 end
 
 local function update_esp_entry(player, entry)
@@ -1553,9 +1304,11 @@ local function update_esp_entry(player, entry)
     if esp.TeamCheck and player.Team == LocalPlayer.Team then return end
     local character = player.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local head = character and character:FindFirstChild("Head")
+    local root = character and FindFirstChild(character, "HumanoidRootPart")
+    local head = character and FindFirstChild(character, "Head")
     if not character or not humanoid or not root or not head or humanoid.Health <= 0 then return end
+
+    Camera = workspace.CurrentCamera or Camera
     local camera_position = Camera.CFrame.Position
     local distance = (camera_position - root.Position).Magnitude
     if distance > esp.MaxDistance then return end
@@ -1567,8 +1320,7 @@ local function update_esp_entry(player, entry)
         if esp.OffscreenArrows and root_screen.Z > 0 then
             local viewport = Camera.ViewportSize
             local center_screen = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
-            local target_screen = Vector2.new(root_screen.X, root_screen.Y)
-            local direction = target_screen - center_screen
+            local direction = Vector2.new(root_screen.X, root_screen.Y) - center_screen
             if direction.Magnitude > 0 then
                 direction = direction.Unit
                 local position = center_screen + direction * math.min(viewport.X, viewport.Y) * 0.40
@@ -1582,6 +1334,7 @@ local function update_esp_entry(player, entry)
         end
         return
     end
+
     local height = math.max(18, math.abs(root_screen.Y - head_screen.Y) * 2.25)
     local width = math.max(10, height * 0.52)
     local center = Vector2.new(head_screen.X, (head_screen.Y + root_screen.Y) * 0.5)
@@ -1597,17 +1350,17 @@ local function update_esp_entry(player, entry)
     if esp.CornerBox then
         local corner = math.max(5, math.min(width, height) * 0.22)
         local points = {
-            {Vector2.new(left, top), Vector2.new(left + corner, top)},
-            {Vector2.new(left, top), Vector2.new(left, top + corner)},
-            {Vector2.new(left + width, top), Vector2.new(left + width - corner, top)},
-            {Vector2.new(left + width, top), Vector2.new(left + width, top + corner)},
-            {Vector2.new(left, top + height), Vector2.new(left + corner, top + height)},
-            {Vector2.new(left, top + height), Vector2.new(left, top + height - corner)},
-            {Vector2.new(left + width, top + height), Vector2.new(left + width - corner, top + height)},
-            {Vector2.new(left + width, top + height), Vector2.new(left + width, top + height - corner)}
+            { Vector2.new(left, top), Vector2.new(left + corner, top) },
+            { Vector2.new(left, top), Vector2.new(left, top + corner) },
+            { Vector2.new(left + width, top), Vector2.new(left + width - corner, top) },
+            { Vector2.new(left + width, top), Vector2.new(left + width, top + corner) },
+            { Vector2.new(left, top + height), Vector2.new(left + corner, top + height) },
+            { Vector2.new(left, top + height), Vector2.new(left, top + height - corner) },
+            { Vector2.new(left + width, top + height), Vector2.new(left + width - corner, top + height) },
+            { Vector2.new(left + width, top + height), Vector2.new(left + width, top + height - corner) },
         }
-        for index, pair in ipairs(points) do
-            local line = entry.corner[index]
+        for i, pair in ipairs(points) do
+            local line = entry.corner[i]
             line.Visible = true
             line.From, line.To, line.Color = pair[1], pair[2], esp.BoxColor
         end
@@ -1623,7 +1376,7 @@ local function update_esp_entry(player, entry)
         entry.team.Visible = true
         entry.team.Position = Vector2.new(center.X, top - esp.TextSize * 2 - 4)
         entry.team.Text = player.Team and player.Team.Name or "Neutral"
-        entry.team.Size = esp.TextSize - 2
+        entry.team.Size = math.max(8, esp.TextSize - 2)
         entry.team.Color = esp.NameColor
     end
     if esp.Weapon then
@@ -1631,14 +1384,14 @@ local function update_esp_entry(player, entry)
         entry.weapon.Visible = true
         entry.weapon.Position = Vector2.new(center.X, top + height + esp.TextSize + 4)
         entry.weapon.Text = tool and tool.Name or ""
-        entry.weapon.Size = esp.TextSize - 2
+        entry.weapon.Size = math.max(8, esp.TextSize - 2)
         entry.weapon.Color = esp.DistanceColor
     end
     if esp.Distance then
         entry.distance.Visible = true
         entry.distance.Position = Vector2.new(center.X, top + height + 2)
         entry.distance.Text = string.format("%dm", math.floor(distance + 0.5))
-        entry.distance.Size = esp.TextSize - 1
+        entry.distance.Size = math.max(8, esp.TextSize - 1)
         entry.distance.Color = esp.DistanceColor
     end
     if esp.Health then
@@ -1651,20 +1404,20 @@ local function update_esp_entry(player, entry)
             entry.distance.Visible = true
             entry.distance.Position = Vector2.new(left - 22, top + height - height * ratio)
             entry.distance.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
-            entry.distance.Size = esp.TextSize - 1
+            entry.distance.Size = math.max(8, esp.TextSize - 1)
             entry.distance.Color = entry.health.Color
         end
     end
     if esp.Skeleton then
         local bones = {
-            {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
-            {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"},
-            {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}
+            { "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+            { "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" },
+            { "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" },
         }
-        for index, bone in ipairs(bones) do
-            local first = character:FindFirstChild(bone[1]) or (bone[1] == "UpperTorso" and root)
-            local second = character:FindFirstChild(bone[2])
-            local line = entry.skeleton[index]
+        for i, bone in ipairs(bones) do
+            local first = FindFirstChild(character, bone[1]) or (bone[1] == "UpperTorso" and root)
+            local second = FindFirstChild(character, bone[2])
+            local line = entry.skeleton[i]
             if first and second then
                 local first_screen, first_visible = Camera:WorldToViewportPoint(first.Position)
                 local second_screen, second_visible = Camera:WorldToViewportPoint(second.Position)
@@ -1702,12 +1455,13 @@ end
 local function esp_should_collect(player)
     local character = player.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local head = character and character:FindFirstChild("Head")
+    local root = character and FindFirstChild(character, "HumanoidRootPart")
+    local head = character and FindFirstChild(character, "Head")
     if not character or not humanoid or humanoid.Health <= 0 or not root or not head then
         return true
     end
     if esp.OffscreenArrows then return false end
+    Camera = workspace.CurrentCamera or Camera
     local _, root_visible = Camera:WorldToViewportPoint(root.Position)
     local _, head_visible = Camera:WorldToViewportPoint(head.Position)
     return not root_visible and not head_visible
@@ -1729,14 +1483,13 @@ add_bound_checkbox(esp_group, "Offscreen Arrows", "daux_esp_arrows", esp.Offscre
 add_bound_checkbox(esp_group, "Chams", "daux_esp_chams", esp.Chams, function(v) esp.Chams = v end)
 add_bound_checkbox(esp_group, "Team Check", "daux_esp_team_check", esp.TeamCheck, function(v) esp.TeamCheck = v end)
 add_bound_checkbox(esp_group, "Visible Check", "daux_esp_visible_check", esp.VisibleCheck, function(v) esp.VisibleCheck = v end)
-esp_group:AddSlider({Name = "Max Distance", Min = 50, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end})
-esp_group:AddSlider({Name = "Text Size", Min = 8, Max = 20, Default = esp.TextSize, Rounding = 0, Flag = "daux_esp_text_size", Callback = function(v) esp.TextSize = v end})
-esp_group:AddColorPicker({Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end})
-esp_group:AddColorPicker({Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end})
-for _, player in ipairs(GetPlayers(Players)) do if player ~= LocalPlayer then esp_entry(player) end end
-Players.PlayerAdded:Connect(function(player) if esp.Enabled then esp_entry(player) end end)
+esp_group:AddSlider({ Name = "Max Distance", Min = 50, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end })
+esp_group:AddSlider({ Name = "Text Size", Min = 8, Max = 20, Default = esp.TextSize, Rounding = 0, Flag = "daux_esp_text_size", Callback = function(v) esp.TextSize = v end })
+esp_group:AddColorPicker({ Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end })
+esp_group:AddColorPicker({ Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end })
+
 Players.PlayerRemoving:Connect(remove_esp_entry)
-RunService.RenderStepped:Connect(function()
+RenderStepped:Connect(function()
     Camera = workspace.CurrentCamera or Camera
     if not esp.Enabled then
         for player in pairs(esp_entries) do remove_esp_entry(player) end
@@ -1754,14 +1507,8 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-local event_feed = {
-    HitLogs = true,
-    HarmedLogs = true,
-    Duration = 4,
-    entries = {},
-    health = {},
-    hit_cache = {}
-}
+-- Event Feed & Hit Sound
+local event_feed = { HitLogs = true, HarmedLogs = true, Duration = 4, entries = {}, health = {}, hit_cache = {} }
 
 local function push_event(message, color)
     local object = Drawing.new("Text")
@@ -1770,34 +1517,33 @@ local function push_event(message, color)
     object.Color = color
     object.Outline = true
     object.Visible = true
-    table.insert(event_feed.entries, {object = object, expires = tick() + event_feed.Duration})
+    table.insert(event_feed.entries, { object = object, expires = os.clock() + event_feed.Duration })
 end
 
 local function update_event_feed()
-    local now = tick()
-    local visible_index = 0
-    for index = #event_feed.entries, 1, -1 do
-        local entry = event_feed.entries[index]
+    local now = os.clock()
+    for i = #event_feed.entries, 1, -1 do
+        local entry = event_feed.entries[i]
         if now >= entry.expires then
             pcall(function() entry.object:Remove() end)
-            table.remove(event_feed.entries, index)
+            table.remove(event_feed.entries, i)
         end
     end
+    Camera = workspace.CurrentCamera or Camera
     local viewport = Camera.ViewportSize
-    for _, entry in ipairs(event_feed.entries) do
-        visible_index += 1
-        entry.object.Position = Vector2.new(viewport.X - 285, 70 + (visible_index - 1) * 22)
+    for i, entry in ipairs(event_feed.entries) do
+        entry.object.Position = Vector2.new(viewport.X - 285, 70 + (i - 1) * 22)
         entry.object.Visible = true
     end
 end
 
 local function play_hit_sound()
     if not SilentAimSettings.HitSoundEnabled then return end
-    if not HitSound then
+    if not HitSound or not HitSound.Parent then
         HitSound = Instance.new("Sound")
         HitSound.Name = "DauxHitSound"
         HitSound.SoundId = "rbxassetid://6026984224"
-        HitSound.Parent = game:GetService("SoundService")
+        HitSound.Parent = SoundService
     end
     HitSound.Volume = math.clamp(SilentAimSettings.HitSoundVolume or 0.65, 0, 1)
     HitSound.TimePosition = 0
@@ -1805,6 +1551,7 @@ local function play_hit_sound()
 end
 
 local function update_damage_logs()
+    local now = os.clock()
     for _, player in ipairs(GetPlayers(Players)) do
         local character = player.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -1814,19 +1561,17 @@ local function update_damage_logs()
             if previous and health < previous - 0.05 then
                 local damage = math.floor(previous - health + 0.5)
                 if player == LocalPlayer then
-                    if event_feed.HarmedLogs then push_event(string.format("HARMED  -%d", damage), Color3.fromRGB(255, 90, 90)) end
-                elseif player == LastTriggeredPlayer
-                    and tick() - LastTriggeredAt <= 0.8
-                    and event_feed.HitLogs
-                then
-                    local now = tick()
-                    local previous_hit = event_feed.hit_cache[player]
-                    if not previous_hit or now - previous_hit > 0.65 then
-                        push_event(string.format("Hit %s for %d", player.DisplayName or player.Name, damage), Color3.fromRGB(100, 255, 170))
-                        event_feed.hit_cache[player] = now
+                    if event_feed.HarmedLogs then
+                        push_event(string.format("HARMED  -%d", damage), Color3.fromRGB(255, 90, 90))
                     end
-                end
-                if player == LastTriggeredPlayer and tick() - LastTriggeredAt <= 0.8 then
+                elseif player == LastTriggeredPlayer and (now - LastTriggeredAt) <= 0.8 then
+                    if event_feed.HitLogs then
+                        local prev_hit = event_feed.hit_cache[player]
+                        if not prev_hit or (now - prev_hit) > 0.65 then
+                            push_event(string.format("Hit %s for %d", player.DisplayName or player.Name, damage), Color3.fromRGB(100, 255, 170))
+                            event_feed.hit_cache[player] = now
+                        end
+                    end
                     play_hit_sound()
                     LastTriggeredPlayer = nil
                 end
@@ -1842,11 +1587,12 @@ end
 local event_group = ESPSubtab:AddGroup("Event Feed", Library.Icons.user)
 add_bound_checkbox(event_group, "Hit Logs", "daux_hit_logs", event_feed.HitLogs, function(v) event_feed.HitLogs = v end)
 add_bound_checkbox(event_group, "Harmed Logs", "daux_harmed_logs", event_feed.HarmedLogs, function(v) event_feed.HarmedLogs = v end)
-event_group:AddSlider({Name = "Log Duration", Min = 1, Max = 10, Default = event_feed.Duration, Rounding = 0, Flag = "daux_log_duration", Callback = function(v) event_feed.Duration = v end})
-RunService.RenderStepped:Connect(update_damage_logs)
+event_group:AddSlider({ Name = "Log Duration", Min = 1, Max = 10, Default = event_feed.Duration, Rounding = 0, Flag = "daux_log_duration", Callback = function(v) event_feed.Duration = v end })
+RenderStepped:Connect(update_damage_logs)
 
+-- Auto Erad UI
 if autoerad_loaded then
-    local config = get_runtime_value("AutoErad_Config")
+    local config = env.AutoErad_Config or _G.AutoErad_Config
     if config then
         local erad_group = AutoEradSubtab:AddGroup("Auto Eradicator", Library.Icons.hammer)
         add_bound_checkbox(erad_group, "Auto Eradicator", "autoerad_run", config.AutoCopeTrial, function(v) config.AutoCopeTrial = v end)
@@ -1861,35 +1607,35 @@ else
     AutoEradSubtab:AddGroup("Load error"):AddLabel(tostring(autoerad_error):sub(1, 180))
 end
 
-local DiagnosticsSubtab = ExternalTab:AddSubtab("Diagnostics")
+local DiagnosticsSubtab = add_subtab(ExternalTab, "Diagnostics")
 local DiagnosticsGroup = DiagnosticsSubtab:AddGroup("Optional Refresh", Library.Icons.code)
 DiagnosticsGroup:AddLabel("Retry a dependency only after its first load fails.")
-DiagnosticsGroup:AddButton({Name = "Refresh EQR Core", Callback = function()
+DiagnosticsGroup:AddButton({ Name = "Refresh EQR Core", Callback = function()
     local ok, err = pcall(load_eqr_core)
     if not ok then warn("[Refresh] EQR failed: " .. tostring(err)) end
-end})
-DiagnosticsGroup:AddButton({Name = "Refresh Auto Erad", Callback = function()
+end })
+DiagnosticsGroup:AddButton({ Name = "Refresh Auto Erad", Callback = function()
     local ok, err = pcall(load_autoerad_core)
     if not ok then warn("[Refresh] Auto Erad failed: " .. tostring(err)) end
-end})
+end })
 
-resume(create(function()
-    RenderStepped:Connect(function()
-        if SilentAimSettings.FovEnabled then
-            applyFov()
-        else
-            restoreFov()
-        end
+-- Main frame loop
+RenderStepped:Connect(function(dt)
+    if is_processing_frame then return end
+    is_processing_frame = true
+
+    local ok, err = pcall(function()
+        Camera = workspace.CurrentCamera or Camera
+        if SilentAimSettings.FovEnabled then applyFov() else restoreFov() end
         applyWorldVisuals()
+
         if SilentAimSettings.TriggerBotEnabled then
             local trigger_player, trigger_part = getTriggerTarget()
             if trigger_player and trigger_part then
-                local now = tick()
+                local now = os.clock()
                 local delay_seconds = (SilentAimSettings.TriggerBotDelay or 0) / 1000
                 local hit_chance = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100)
-                if (now - LastTriggerTime) >= delay_seconds
-                    and (TriggerRandom:NextNumber() * 100) <= hit_chance
-                then
+                if (now - LastTriggerTime) >= delay_seconds and (TriggerRandom:NextNumber() * 100) <= hit_chance then
                     begin_trigger_shot(trigger_player, trigger_part)
                     if pressPrimary() then
                         LastTriggeredPlayer = trigger_player
@@ -1913,28 +1659,26 @@ resume(create(function()
                 restorePlayerOffsets()
             end
         else
-            restoreLookCollide()
             restorePlayerOffsets()
         end
 
         if legit_active() then
-           local Activation = SilentAimSettings.LegitActivation
-    local Activated = Activation == "Always"
-    or (Activation == "Right Mouse"
-        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
-    or (Activation == "Left Mouse"
-        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
-    or (Activation == "Touch" and TouchAimHeld)
+            local Activation = SilentAimSettings.LegitActivation
+            local Activated = Activation == "Always"
+                or (Activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
+                or (Activation == "Left Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+                or (Activation == "Touch" and TouchAimHeld)
 
             if Activated then
                 local HitPart = getClosestPlayer("Legit")
-                if HitPart then
+                if HitPart and HitPart.Parent then
                     local TargetPosition = HitPart.Position
                     if SilentAimSettings.LegitPrediction then
-                        TargetPosition = TargetPosition + (HitPart.Velocity * SilentAimSettings.LegitPredictionAmount)
+                        local vel = HitPart.AssemblyLinearVelocity or HitPart.Velocity or Vector3.zero
+                        TargetPosition = TargetPosition + (vel * (SilentAimSettings.LegitPredictionAmount or 0))
                     end
                     local Desired = CFrame.lookAt(Camera.CFrame.Position, TargetPosition)
-                    local Alpha = math.clamp(SilentAimSettings.LegitSmoothness, 0.02, 1)
+                    local Alpha = math.clamp(SilentAimSettings.LegitSmoothness or 0.18, 0.02, 1)
                     Camera.CFrame = Camera.CFrame:Lerp(Desired, Alpha)
                 end
             end
@@ -1943,122 +1687,145 @@ resume(create(function()
         if SilentAimSettings.ShowSilentAimTarget and is_aim_active() then
             local current_mode = rage_active() and "Rage" or "Legit"
             local current_target = getClosestPlayer(current_mode)
-            if current_target then
+            if current_target and current_target.Parent then
                 local Root = current_target.Parent.PrimaryPart or current_target
-                local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position);
-                -- using PrimaryPart instead because if your Target Part is "Random" it will flicker the square between the Target's Head and HumanoidRootPart (its annoying)
-                
-                mouse_box.Visible = IsOnScreen
-                mouse_box.Position = Vector2.new(RootToViewportPoint.X, RootToViewportPoint.Y)
-            else 
-                mouse_box.Visible = false 
-                mouse_box.Position = Vector2.new()
+                local pos, on_screen = Camera:WorldToViewportPoint(Root.Position)
+                mouse_box.Visible = on_screen
+                mouse_box.Position = Vector2.new(pos.X, pos.Y)
+            else
+                mouse_box.Visible = false
             end
+        else
+            mouse_box.Visible = false
         end
-        
-        if SilentAimSettings.FOVVisible then 
+
+        if SilentAimSettings.FOVVisible then
             fov_circle.Visible = true
-            fov_circle.Color = Options.Color.Value
+            fov_circle.Radius = SilentAimSettings.FOVRadius or 130
+            fov_circle.Color = (Options.Color and Options.Color.Value) or Color3.fromRGB(54, 57, 241)
             fov_circle.Position = getMousePosition()
         else
             fov_circle.Visible = false
         end
+
+        processDoors()
+
+        if SilentAimSettings.SpeedHack and LocalPlayer.Character then
+            local hrp = FindFirstChild(LocalPlayer.Character, "HumanoidRootPart")
+            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.MoveDirection.Magnitude > 0 then
+                hrp.CFrame = hrp.CFrame + (hum.MoveDirection * (SilentAimSettings.SpeedMultiplier or 5) * dt * 10)
+            end
+        end
+
+        if SilentAimSettings.Bhop and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then hum.Jump = true end
+        end
     end)
-end))
 
--- hooks
-local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
-    local Method = getnamecallmethod()
-    local Arguments = {...}
-    local self = Arguments[1]
-    local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
-    local RageActive = rage_active()
-    if (ShotActive or RageActive) and self == workspace and not checkcaller()
-        and (ShotActive or chance == true)
-    then
-        local SelectedMethod = RageActive and SilentAimSettings.RageSilentAimMethod or Method
-        if Method == "FindPartOnRayWithIgnoreList" and (ShotActive or SelectedMethod == Method) then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
-                local A_Ray = Arguments[2]
+    if not ok then
+        warn("[Daux] frame error: " .. tostring(err))
+    end
+    is_processing_frame = false
+end)
 
-                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
-                if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
+UserInputService.JumpRequest:Connect(function()
+    if SilentAimSettings.InfiniteJump and LocalPlayer.Character then
+        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
 
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif Method == "FindPartOnRayWithWhitelist" and (ShotActive or SelectedMethod == Method) then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
-                local A_Ray = Arguments[2]
+CreateWatermark()
 
-                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
-                if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
+-- Hooks
+if hookmetamethod and newcclosure and getnamecallmethod and checkcaller then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+        local Method = getnamecallmethod()
+        local Arguments = { ... }
+        local self = Arguments[1]
+        local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
+        local RageActive = rage_active()
 
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and (ShotActive or SelectedMethod:lower() == Method:lower()) then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
-                local A_Ray = Arguments[2]
-
-                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
-                if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
-
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif Method == "Raycast" and (ShotActive or SelectedMethod == Method) then
-            if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
-                local A_Origin = Arguments[2]
-
-                local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
-                if HitPart then
-                    Arguments[3] = getDirection(A_Origin, getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage"))
-
-                    return oldNamecall(unpack(Arguments))
+        if (ShotActive or RageActive) and self == workspace and not checkcaller() then
+            local chanceOk = ShotActive or CalculateChance(SilentAimSettings.RageHitChance)
+            if chanceOk then
+                local SelectedMethod = RageActive and SilentAimSettings.RageSilentAimMethod or Method
+                if Method == "FindPartOnRayWithIgnoreList" and (ShotActive or SelectedMethod == Method) then
+                    if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
+                        local A_Ray = Arguments[2]
+                        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+                        if HitPart then
+                            local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
+                            if pos then
+                                Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, pos))
+                                return oldNamecall(unpack(Arguments))
+                            end
+                        end
+                    end
+                elseif Method == "FindPartOnRayWithWhitelist" and (ShotActive or SelectedMethod == Method) then
+                    if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
+                        local A_Ray = Arguments[2]
+                        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+                        if HitPart then
+                            local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
+                            if pos then
+                                Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, pos))
+                                return oldNamecall(unpack(Arguments))
+                            end
+                        end
+                    end
+                elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and (ShotActive or SelectedMethod:lower() == Method:lower()) then
+                    if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
+                        local A_Ray = Arguments[2]
+                        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+                        if HitPart then
+                            local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
+                            if pos then
+                                Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, pos))
+                                return oldNamecall(unpack(Arguments))
+                            end
+                        end
+                    end
+                elseif Method == "Raycast" and (ShotActive or SelectedMethod == Method) then
+                    if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
+                        local A_Origin = Arguments[2]
+                        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+                        if HitPart then
+                            local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
+                            if pos then
+                                Arguments[3] = getDirection(A_Origin, pos)
+                                return oldNamecall(unpack(Arguments))
+                            end
+                        end
+                    end
                 end
             end
         end
-    end
-    return oldNamecall(...)
-end))
+        return oldNamecall(...)
+    end))
 
-local oldIndex = nil 
-oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
-    local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
-    local MouseAimActive = rage_active()
-        and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
-    if self == Mouse
-        and not checkcaller()
-        and (ShotActive or MouseAimActive)
-    then
-        local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
-        if not HitPart then return oldIndex(self, Index) end
-         
-        if Index == "Target" or Index == "target" then 
-            return HitPart
-        elseif Index == "Hit" or Index == "hit" then 
-            local PredictedPosition = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
-            return PredictedPosition and CFrame.new(PredictedPosition) or HitPart.CFrame
-        elseif Index == "X" or Index == "x" then 
-            return self.X 
-        elseif Index == "Y" or Index == "y" then 
-            return self.Y 
-        elseif Index == "UnitRay" then 
-            return Ray.new(self.Origin, (self.Hit - self.Origin).Unit)
+    local oldIndex
+    oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
+        local ShotActive = SilentAimSettings.TriggerShotSilentAim and is_trigger_shot_valid()
+        local MouseAimActive = rage_active() and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
+        if self == Mouse and not checkcaller() and (ShotActive or MouseAimActive) then
+            local HitPart = get_trigger_shot_target() or getClosestPlayer("Rage")
+            if not HitPart then return oldIndex(self, Index) end
+
+            if Index == "Target" or Index == "target" then
+                return HitPart
+            elseif Index == "Hit" or Index == "hit" then
+                local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage")
+                return pos and CFrame.new(pos) or HitPart.CFrame
+            elseif Index == "UnitRay" then
+                local pos = getPredictedTargetPosition(HitPart, ShotActive and "Legit" or "Rage") or HitPart.Position
+                local origin = Camera and Camera.CFrame.Position or Vector3.zero
+                return Ray.new(origin, (pos - origin).Unit)
+            end
         end
-    end
-
-    return oldIndex(self, Index)
-end))
+        return oldIndex(self, Index)
+    end))
+end
