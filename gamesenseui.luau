@@ -281,6 +281,40 @@ local Passed, Statement = pcall(function()
 			end
 			--
 			do -- // Connections
+					local dragging = false
+					local drag_start
+					local start_position
+					utility:CreateConnection(uis.InputBegan, function(Input)
+						if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+							local mouse_position = Input.Position
+							local frame_position = ScreenGui_MainFrame.AbsolutePosition
+							if mouse_position.X >= frame_position.X
+								and mouse_position.X <= frame_position.X + ScreenGui_MainFrame.AbsoluteSize.X
+								and mouse_position.Y >= frame_position.Y
+								and mouse_position.Y <= frame_position.Y + 36
+							then
+								dragging = true
+								drag_start = mouse_position
+								start_position = ScreenGui_MainFrame.Position
+							end
+						end
+					end)
+					utility:CreateConnection(uis.InputChanged, function(Input)
+						if dragging and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
+							local delta = Input.Position - drag_start
+							ScreenGui_MainFrame.Position = UDim2.new(
+								start_position.X.Scale,
+								start_position.X.Offset + delta.X,
+								start_position.Y.Scale,
+								start_position.Y.Offset + delta.Y
+							)
+						end
+					end)
+					utility:CreateConnection(uis.InputEnded, function(Input)
+						if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+							dragging = false
+						end
+					end)
 				utility:CreateConnection(uis.InputBegan, function(Input)
 					if Input.KeyCode and Input.KeyCode == Window.Key then
 						Window.Enabled = not Window.Enabled

@@ -380,7 +380,11 @@ local function lua_serialize(value, indent)
         return string.format("Color3.new(%0.6f, %0.6f, %0.6f)", value.R, value.G, value.B)
     end
     if typeof(value) == "EnumItem" then
-        return string.format("Enum.%s.%s", value.EnumType.Name, value.Name)
+        local enum_type, enum_name = tostring(value):match("^Enum%.([^%.]+)%.(.+)$")
+        if enum_type and enum_name then
+            return string.format("Enum.%s.%s", enum_type, enum_name)
+        end
+        return "nil"
     end
     if value_type ~= "table" then return "nil" end
     local lines = {"{"}
@@ -842,7 +846,10 @@ local raw_create_window = Library.CreateWindow
 
 local function enum_key_state(value)
     if typeof(value) == "EnumItem" then
-        return {value.EnumType.Name, value.Name}
+        local enum_type, enum_name = tostring(value):match("^Enum%.([^%.]+)%.(.+)$")
+        if enum_type and enum_name then
+            return {enum_type, enum_name}
+        end
     end
     if type(value) == "table" then return value end
     return {}
@@ -891,10 +898,56 @@ function Library:CreateWindow(properties)
 
     function window:AddTab(name, icon)
         local page = raw_window:CreatePage({Icon = icon})
-        local tab = {Raw = page, _groups = 0}
+        page.Page.ClipsDescendants = true
+        page.Left.Position = UDim2.new(0, 0, 0, 34)
+        page.Left.Size = UDim2.new(0.5, -10, 1, -34)
+        page.Right.Position = UDim2.new(0.5, 10, 0, 34)
+        page.Right.Size = UDim2.new(0.5, -10, 1, -34)
+
+        local tab = {Name = name, Icon = icon, Raw = page, Subtabs = {}, Selected = nil}
+        local subtab_bar = Instance.new("Frame")
+        subtab_bar.Name = "Subtabs"
+        subtab_bar.BackgroundTransparency = 1
+        subtab_bar.Size = UDim2.new(1, 0, 0, 28)
+        subtab_bar.Parent = page.Page
+        local subtab_layout = Instance.new("UIListLayout")
+        subtab_layout.FillDirection = Enum.FillDirection.Horizontal
+        subtab_layout.Padding = UDim.new(0, 4)
+        subtab_layout.Parent = subtab_bar
+
+        local function select_subtab(selected)
+            tab.Selected = selected
+            for _, candidate in ipairs(tab.Subtabs) do
+                local active = candidate == selected
+                candidate.Button.BackgroundColor3 = active and Color3.fromRGB(65, 65, 65) or Color3.fromRGB(30, 30, 30)
+                candidate.Button.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(145, 145, 145)
+                for _, section in ipairs(candidate.Sections) do
+                    local holder = section.Holder
+                    if holder and holder.Parent and holder.Parent.Parent then
+                        holder.Parent.Parent.Visible = active
+                    end
+                end
+            end
+        end
 
         function tab:AddSubtab(subtab_name)
-            local subtab = {Raw = page, Name = subtab_name, _groups = 0}
+            local subtab = {Raw = page, Name = subtab_name, _groups = 0, Sections = {}}
+            local button = Instance.new("TextButton")
+            button.Name = subtab_name
+            button.AutoButtonColor = false
+            button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            button.BorderSizePixel = 0
+            button.Font = Enum.Font.Code
+            button.Text = subtab_name
+            button.TextColor3 = Color3.fromRGB(145, 145, 145)
+            button.TextSize = 11
+            button.Size = UDim2.fromOffset(math.max(70, #subtab_name * 7 + 20), 26)
+            button.Parent = subtab_bar
+            subtab.Button = button
+            table.insert(tab.Subtabs, subtab)
+            button.MouseButton1Click:Connect(function() select_subtab(subtab) end)
+            if not tab.Selected then select_subtab(subtab) end
+
             function subtab:AddGroup(group_name, _, side, height)
                 subtab._groups += 1
                 local group_side = side or (subtab._groups % 2 == 1 and "Left" or "Right")
@@ -903,6 +956,11 @@ function Library:CreateWindow(properties)
                     Side = group_side,
                     Size = height or 240
                 })
+                table.insert(subtab.Sections, section)
+                local holder = section.Holder
+                if holder and holder.Parent and holder.Parent.Parent then
+                    holder.Parent.Parent.Visible = tab.Selected == subtab
+                end
                 local group = {Raw = section}
 
                 function group:AddCheckbox(props)
@@ -929,18 +987,20 @@ function Library:CreateWindow(properties)
                 function group:AddDropdown(props)
                     local items = props.Items or {}
                     local callback = props.Callback
+                    local ready = false
                     local control = section:CreateDropdown({
                         Name = props.Name,
                         State = dropdown_index(items, props.Default),
                         Options = items,
                         Callback = function(index)
-                            if callback then callback(items[index] or index) end
+                            if ready and callback then callback(items[index] or index) end
                         end
                     })
                     local raw_set = control.Set
                     function control:Set(value)
                         raw_set(control, dropdown_index(items, value))
                     end
+                    ready = true
                     return control
                 end
 
