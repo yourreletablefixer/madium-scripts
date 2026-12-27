@@ -230,6 +230,7 @@ local Passed, Statement = pcall(function()
 				end
 				--
 				function Window:Fade(state)
+					ScreenGui_MainFrame.Visible = state
 					for index, render in pairs(library.Renders) do
 						if not render[3] then
 							if render[1].ClassName == "Frame" and (render[2]["BackgroundTransparency"] or 0) ~= 1 then
