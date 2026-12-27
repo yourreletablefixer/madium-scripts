@@ -103,6 +103,13 @@ getgenv().SilentAimSettings = SilentAimSettings
 local MainFileName = "dauxcc"
 local SelectedFile, FileToSave = "", ""
 local Options, Toggles = {}, {}
+local ConfigTargets = {
+    ESP = nil,
+    EventFeed = nil,
+    EQRStates = nil,
+    EQRControls = nil,
+    AutoErad = nil
+}
 
 local Camera = workspace.CurrentCamera
 local Players = game:GetService("Players")
@@ -351,7 +358,7 @@ end
 
 
 -- functions
-local ConfigVersion = 2
+local ConfigVersion = 3
 local function normalize_config_name(file_name)
     assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
     file_name = file_name:gsub("%.lua$", "")
@@ -369,6 +376,12 @@ local function lua_serialize(value, indent)
     local value_type = type(value)
     if value_type == "string" then return string.format("%q", value) end
     if value_type == "number" or value_type == "boolean" then return tostring(value) end
+    if typeof(value) == "Color3" then
+        return string.format("Color3.new(%0.6f, %0.6f, %0.6f)", value.R, value.G, value.B)
+    end
+    if typeof(value) == "EnumItem" then
+        return string.format("Enum.%s.%s", value.EnumType.Name, value.Name)
+    end
     if value_type ~= "table" then return "nil" end
     local lines = {"{"}
     for key, item in pairs(value) do
@@ -395,9 +408,29 @@ end
 
 local function UpdateFile(file_name)
     local path = config_path(file_name)
-    local payload = {Version = ConfigVersion, PlaceId = tostring(game.PlaceId), Settings = SilentAimSettings}
+    local payload = {
+        Version = ConfigVersion,
+        PlaceId = tostring(game.PlaceId),
+        Settings = SilentAimSettings,
+        ESP = ConfigTargets.ESP,
+        EventFeed = ConfigTargets.EventFeed,
+        EQR = ConfigTargets.EQRStates,
+        AutoErad = ConfigTargets.AutoErad
+    }
     writefile(path, "return " .. lua_serialize(payload) .. "\n")
     return path
+end
+
+local function merge_config_table(target, incoming)
+    if type(target) ~= "table" or type(incoming) ~= "table" then return end
+    for key, value in pairs(incoming) do
+        local current = target[key]
+        local compatible = current ~= nil
+            and (type(value) == type(current) or (typeof(value) == "Color3" and typeof(current) == "Color3"))
+        if compatible then
+            target[key] = value
+        end
+    end
 end
 
 local function LoadFile(file_name)
@@ -412,6 +445,18 @@ local function LoadFile(file_name)
     for key, value in pairs(incoming) do
         if SilentAimSettings[key] ~= nil and type(value) == type(SilentAimSettings[key]) then
             SilentAimSettings[key] = value
+        end
+    end
+    merge_config_table(ConfigTargets.ESP, decoded.ESP)
+    merge_config_table(ConfigTargets.EventFeed, decoded.EventFeed)
+    merge_config_table(ConfigTargets.AutoErad, decoded.AutoErad)
+    if ConfigTargets.EQRStates and type(decoded.EQR) == "table" then
+        for name, value in pairs(decoded.EQR) do
+            if type(value) == "boolean" then
+                ConfigTargets.EQRStates[name] = value
+                local control = ConfigTargets.EQRControls and ConfigTargets.EQRControls[name]
+                if control and control.Set then control:Set(value) end
+            end
         end
     end
 end
@@ -776,15 +821,183 @@ end
 
 -- ui creating & handling
 local path = load_dependency(
-    "https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/ui.luau",
-    "ui.luau"
+    "https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/gamesenseui.luau",
+    "gamesenseui.luau"
 )
 local ui_source = path
-local demo_start = ui_source:find("\nlocal Window = Library:CreateWindow", 1, true)
-if demo_start then
-    ui_source = ui_source:sub(1, demo_start - 1) .. "\nreturn Library"
-end
 local Library = loadstring(ui_source)()
+
+Library.Icons = Library.Icons or {
+    crosshairs = "rbxassetid://8547249956",
+    ghost = "rbxassetid://8547310764",
+    mouse = "rbxassetid://8547249956",
+    user = "rbxassetid://8547254518",
+    pallet = "rbxassetid://8547254518",
+    hammer = "rbxassetid://8547269749",
+    code = "rbxassetid://8547269749",
+    save = "rbxassetid://8547256547",
+    dagger = "rbxassetid://8547236654"
+}
+local raw_create_window = Library.CreateWindow
+
+local function enum_key_state(value)
+    if typeof(value) == "EnumItem" then
+        return {value.EnumType.Name, value.Name}
+    end
+    if type(value) == "table" then return value end
+    return {}
+end
+
+local function dropdown_index(items, value)
+    if type(value) == "number" then return math.clamp(value, 1, math.max(#items, 1)) end
+    local found = table.find(items, value)
+    return found or 1
+end
+
+local function make_textbox(section, properties)
+    local box = Instance.new("TextBox")
+    box.Name = properties.Name or "Textbox"
+    box.Size = UDim2.new(1, -30, 0, 24)
+    box.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
+    box.BorderSizePixel = 0
+    box.ClearTextOnFocus = false
+    box.Font = Enum.Font.Code
+    box.TextSize = 12
+    box.TextColor3 = Color3.fromRGB(205, 205, 205)
+    box.PlaceholderText = properties.Placeholder or ""
+    box.Text = properties.Default or ""
+    box.Parent = section.Holder
+    local result = {Value = box.Text}
+    function result:Set(value)
+        result.Value = tostring(value or "")
+        box.Text = result.Value
+        if properties.Callback then properties.Callback(result.Value) end
+    end
+    function result:Get() return result.Value end
+    box.FocusLost:Connect(function()
+        result.Value = box.Text
+        if properties.Callback then properties.Callback(result.Value) end
+    end)
+    return result
+end
+
+function Library:CreateWindow(properties)
+    local raw_window = raw_create_window(self, properties)
+    local window = {Raw = raw_window}
+
+    function window:AddCategory(_)
+        -- Gamesense uses icon pages instead of a text category rail.
+    end
+
+    function window:AddTab(name, icon)
+        local page = raw_window:CreatePage({Icon = icon})
+        local tab = {Raw = page, _groups = 0}
+
+        function tab:AddSubtab(subtab_name)
+            local subtab = {Raw = page, Name = subtab_name, _groups = 0}
+            function subtab:AddGroup(group_name, _, side, height)
+                subtab._groups += 1
+                local group_side = side or (subtab._groups % 2 == 1 and "Left" or "Right")
+                local section = page:CreateSection({
+                    Name = group_name or subtab_name or "Section",
+                    Side = group_side,
+                    Size = height or 240
+                })
+                local group = {Raw = section}
+
+                function group:AddCheckbox(props)
+                    return section:CreateToggle({
+                        Name = props.Name,
+                        State = props.Default == nil and false or props.Default,
+                        Callback = props.Callback
+                    })
+                end
+
+                function group:AddSlider(props)
+                    local decimals = props.Decimals or 0
+                    return section:CreateSlider({
+                        Name = props.Name,
+                        State = props.Default or props.Min or 0,
+                        Min = props.Min or 0,
+                        Max = props.Max or 100,
+                        Decimals = 10 ^ decimals,
+                        Ending = props.Suffix or "",
+                        Callback = props.Callback
+                    })
+                end
+
+                function group:AddDropdown(props)
+                    local items = props.Items or {}
+                    local callback = props.Callback
+                    local control = section:CreateDropdown({
+                        Name = props.Name,
+                        State = dropdown_index(items, props.Default),
+                        Options = items,
+                        Callback = function(index)
+                            if callback then callback(items[index] or index) end
+                        end
+                    })
+                    local raw_set = control.Set
+                    function control:Set(value)
+                        raw_set(control, dropdown_index(items, value))
+                    end
+                    return control
+                end
+
+                function group:AddColorPicker(props)
+                    return section:CreateColorpicker({
+                        Name = props.Name,
+                        State = props.Default or Color3.new(1, 1, 1),
+                        Callback = props.Callback
+                    })
+                end
+
+                function group:AddKeybind(props)
+                    return section:CreateKeybind({
+                        Name = props.Name,
+                        State = enum_key_state(props.Default),
+                        Mode = props.Mode or "Toggle",
+                        Callback = props.Callback
+                    })
+                end
+
+                function group:AddButton(props)
+                    return section:CreateToggle({
+                        Name = props.Name,
+                        State = false,
+                        Callback = function(value)
+                            if value and props.Callback then props.Callback() end
+                        end
+                    })
+                end
+
+                function group:AddTextbox(props)
+                    return make_textbox(section, props)
+                end
+
+                function group:AddLabel(text)
+                    local label = Instance.new("TextLabel")
+                    label.BackgroundTransparency = 1
+                    label.Size = UDim2.new(1, -24, 0, 24)
+                    label.Font = Enum.Font.Code
+                    label.TextSize = 11
+                    label.TextColor3 = Color3.fromRGB(150, 150, 150)
+                    label.TextWrapped = true
+                    label.TextXAlignment = Enum.TextXAlignment.Left
+                    label.Text = tostring(text)
+                    label.Parent = section.Holder
+                    return label
+                end
+
+                return group
+            end
+            return subtab
+        end
+        return tab
+    end
+    return window
+end
+
 local Window = Library:CreateWindow({Title = "Neverlose", User = LocalPlayer.Name, Till = "Local"})
 
 local function bind_control(bucket, name, control, default)
@@ -832,6 +1045,7 @@ local function is_aim_active()
     return SilentAimSettings.LegitEnabled or SilentAimSettings.RageEnabled
 end
 
+Window:AddCategory("Aimbot")
 local LegitTab = Window:AddTab("Legit", Library.Icons.mouse)
 local Legit = add_subtab(LegitTab, "Aimbot")
 local LegitAim = Legit:AddGroup("Legit Aimbot", Library.Icons.crosshairs)
@@ -995,6 +1209,7 @@ local offset_team_check = RageOffset:AddCheckbox({Name = "Offset Team Check", De
 end})
 Toggles.RageOffsetTeamCheck = bind_control(Toggles, "RageOffsetTeamCheck", offset_team_check, SilentAimSettings.RageOffsetTeamCheck)
 
+Window:AddCategory("Visuals")
 local VisualsTab = Window:AddTab("Visuals", Library.Icons.pallet)
 local Visuals = add_subtab(VisualsTab, "Aim Visuals")
 local VisualGroup = Visuals:AddGroup("Field Of View", Library.Icons.crosshairs)
@@ -1072,6 +1287,7 @@ local amount = PredictionGroup:AddSlider({Name = "Prediction Amount", Min = 0.16
 end})
 Options.Amount = bind_control(Options, "Amount", amount, SilentAimSettings.MouseHitPredictionAmount)
 
+Window:AddCategory("Miscellaneous")
 local Config = Window:AddTab("Config", Library.Icons.save)
 local ConfigSub = add_subtab(Config, "Files")
 local ConfigGroup = ConfigSub:AddGroup("Configuration")
@@ -1247,6 +1463,9 @@ else
     local EQRMisc = EQRTab:AddSubtab("Utilities")
 
     local eqr_states = {}
+    local eqr_controls = {}
+    ConfigTargets.EQRStates = eqr_states
+    ConfigTargets.EQRControls = eqr_controls
     local function eqr_toggle(group, name, enable_name, disable_name, description)
         eqr_states[name] = false
         local checkbox = group:AddCheckbox({Name = name, Description = description, Flag = "eqr_" .. name:gsub("%W", "_"), Callback = function(value)
@@ -1261,6 +1480,7 @@ else
             if not ok then warn("[EQR] " .. name .. ": " .. tostring(err)) end
             eqr_states[name] = value
         end})
+        eqr_controls[name] = checkbox
         group:AddKeybind({Name = name .. " key", Description = "Toggle " .. name .. " with this key.", Flag = "eqr_key_" .. name:gsub("%W", "_"), Callback = function()
             checkbox:Set(not checkbox:Get())
         end})
@@ -1439,6 +1659,7 @@ local esp = {
     TracerColor = Color3.fromRGB(0, 220, 170),
     ChamsColor = Color3.fromRGB(0, 220, 170)
 }
+ConfigTargets.ESP = esp
 local esp_entries = {}
 
 local function esp_object(kind)
@@ -1725,6 +1946,11 @@ local event_feed = {
     health = {},
     hit_cache = {}
 }
+ConfigTargets.EventFeed = {
+    HitLogs = event_feed.HitLogs,
+    HarmedLogs = event_feed.HarmedLogs,
+    Duration = event_feed.Duration
+}
 
 local function push_event(message, color)
     local object = Drawing.new("Text")
@@ -1805,9 +2031,18 @@ local function update_damage_logs()
 end
 
 local event_group = ESPSubtab:AddGroup("Event Feed", Library.Icons.user)
-add_unbound_checkbox(event_group, "Hit Logs", "daux_hit_logs", event_feed.HitLogs, function(v) event_feed.HitLogs = v end)
-add_unbound_checkbox(event_group, "Harmed Logs", "daux_harmed_logs", event_feed.HarmedLogs, function(v) event_feed.HarmedLogs = v end)
-event_group:AddSlider({Name = "Log Duration", Min = 1, Max = 10, Default = event_feed.Duration, Rounding = 0, Flag = "daux_log_duration", Callback = function(v) event_feed.Duration = v end})
+add_unbound_checkbox(event_group, "Hit Logs", "daux_hit_logs", event_feed.HitLogs, function(v)
+    event_feed.HitLogs = v
+    ConfigTargets.EventFeed.HitLogs = v
+end)
+add_unbound_checkbox(event_group, "Harmed Logs", "daux_harmed_logs", event_feed.HarmedLogs, function(v)
+    event_feed.HarmedLogs = v
+    ConfigTargets.EventFeed.HarmedLogs = v
+end)
+event_group:AddSlider({Name = "Log Duration", Min = 1, Max = 10, Default = event_feed.Duration, Rounding = 0, Flag = "daux_log_duration", Callback = function(v)
+    event_feed.Duration = v
+    ConfigTargets.EventFeed.Duration = v
+end})
 RunService.RenderStepped:Connect(update_damage_logs)
 RunService.RenderStepped:Connect(function()
     update_crosshair()
@@ -1817,6 +2052,7 @@ end)
 if autoerad_loaded then
     local config = get_runtime_value("AutoErad_Config")
     if config then
+        ConfigTargets.AutoErad = config
         local erad_group = AutoEradSubtab:AddGroup("Auto Eradicator", Library.Icons.hammer)
         add_bound_checkbox(erad_group, "Auto Eradicator", "autoerad_run", config.AutoCopeTrial, function(v) config.AutoCopeTrial = v end)
         add_bound_checkbox(erad_group, "Auto Equip Coin", "autoerad_coin", config.AutoEquipCoin, function(v) config.AutoEquipCoin = v end)

@@ -1,0 +1,40 @@
+{
+    "luau-lsp.platform.type": "roblox",
+    "luau-lsp.types.definitionFiles": [
+        "${workspaceFolder}/executor-globals.d.luau"
+    ],
+    "robloxLsp.diagnostics.globals": [
+        "getgenv",
+        "gethui",
+        "protectgui",
+        "iswindowactive",
+        "checkcaller",
+        "getnamecallmethod",
+        "newcclosure",
+        "hookmetamethod",
+        "hookfunction",
+        "readfile",
+        "writefile",
+        "appendfile",
+        "listfiles",
+        "isfile",
+        "isfolder",
+        "makefolder",
+        "delfile",
+        "loadstring",
+        "request",
+        "http_request",
+        "mouse1click",
+        "mouse1press",
+        "mouse1release",
+        "mouse2click",
+        "mouse2press",
+        "mouse2release",
+        "keypress",
+        "keyrelease",
+        "syn",
+        "fluxus",
+        "Drawing",
+        "getcustomasset"
+    ]
+}
