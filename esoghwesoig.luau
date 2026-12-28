@@ -881,6 +881,9 @@ local path = load_dependency(
     "gamesenseui.luau"
 )
 local ui_source = path
+if not ui_source:find("CreateCategoryBar", 1, true) and isfile and isfile("gamesenseui.luau") then
+    ui_source = readfile("gamesenseui.luau")
+end
 local Library = loadstring(ui_source)()
 
 Library.Icons = Library.Icons or {
