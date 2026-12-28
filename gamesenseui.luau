@@ -1939,6 +1939,7 @@ local Passed, Statement = pcall(function()
 				Callback = (Properties.callback or Properties.Callback or Properties.callBack or Properties.CallBack or function() end),
                 Active = false,
                 Holding = false,
+                SuppressNextClick = false,
 				Window = self.Window,
 				Page = self.Page,
 				Section = self
@@ -2065,6 +2066,10 @@ local Passed, Statement = pcall(function()
 				--
 				do -- // Connections
 					utility:CreateConnection(Content_Holder_Button.MouseButton1Click, function(Input)
+                        if Content.SuppressNextClick then
+                            Content.SuppressNextClick = false
+                            return
+                        end
 						Content.Holding = true
                         --
                         Content_Holder_Value.TextColor3 = Color3.fromRGB(255, 0, 0)
@@ -2084,6 +2089,13 @@ local Passed, Statement = pcall(function()
                     --
                     utility:CreateConnection(uis.InputBegan, function(Input)
                         if Content.Holding then
+                            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+                                Content.Holding = false
+                                Content.SuppressNextClick = true
+                                Content:Set({})
+                                Content_Holder_Value.TextColor3 = Color3.fromRGB(114, 114, 114)
+                                return
+                            end
                             local Success = Content:Change(Input.KeyCode.Name ~= "Unknown" and Input.KeyCode or Input.UserInputType)
                             --
                             if Success then

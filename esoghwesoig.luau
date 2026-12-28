@@ -13,7 +13,6 @@ local SilentAimSettings = {
     ClassName = "daux.cc @hijohnruben",
     ToggleKey = "RightAlt",
 
-    AimMode = "Legit",
     LegitEnabled = true,
     RageEnabled = false,
     LegitActivation = "Right Mouse",
@@ -32,6 +31,11 @@ local SilentAimSettings = {
     RageFOV = 360,
     RagePrediction = false,
     RagePredictionAmount = 0.165,
+    RageAntiAimEnabled = false,
+    RageAntiAimYaw = "Backward",
+    RageAntiAimPitch = "None",
+    RageAntiAimSpinSpeed = 10,
+    RageAntiAimJitter = 45,
     TriggerBotEnabled = false,
     TriggerBotDelay = 0,
     TriggerBotHitChance = 100,
@@ -73,25 +77,24 @@ local SilentAimSettings = {
     RageOffsetY = 0,
     RageOffsetZ = 0,
     RageOffsetTeamCheck = false,
-    
-    TeamCheck = false,
-    VisibleCheck = false, 
-    TargetPart = "HumanoidRootPart",
-    SilentAimMethod = "Raycast",
-    
-    FOVRadius = 130,
-    FOVVisible = false,
-    ShowSilentAimTarget = false, 
+
+    RageCircleRadius = 130,
+    RageFOVVisible = false,
+    RageFOVColor = Color3.fromRGB(54, 57, 241),
+    RageFOVThickness = 1,
+    RageShowSilentAimTarget = false,
+    RageTargetColor = Color3.fromRGB(54, 57, 241),
     
     MouseHitPrediction = false,
     MouseHitPredictionAmount = 0.165,
-    HitChance = 100,
 
     CrosshairEnabled = false,
     CrosshairColor = Color3.fromRGB(0, 220, 170),
     CrosshairSize = 6,
     CrosshairGap = 4,
     CrosshairThickness = 1,
+    CrosshairDotEnabled = false,
+    CrosshairDotRadius = 2,
     HitmarkerEnabled = false,
     HitmarkerColor = Color3.fromRGB(255, 255, 255),
     HitmarkerSize = 8,
@@ -224,13 +227,13 @@ local create = coroutine.create
 local ValidTargetParts = {"Head", "HumanoidRootPart"}
 local PredictionAmount = 0.165
 
-local mouse_box = Drawing.new("Square")
-mouse_box.Visible = true 
-mouse_box.ZIndex = 999 
-mouse_box.Color = Color3.fromRGB(54, 57, 241)
-mouse_box.Thickness = 20 
-mouse_box.Size = Vector2.new(20, 20)
-mouse_box.Filled = true 
+local silent_target_highlight = Instance.new("Highlight")
+silent_target_highlight.Name = "DauxSilentAimTarget"
+silent_target_highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+silent_target_highlight.FillTransparency = 0.65
+silent_target_highlight.OutlineTransparency = 0
+silent_target_highlight.Enabled = false
+silent_target_highlight.Parent = workspace
 
 local fov_circle = Drawing.new("Circle")
 fov_circle.Thickness = 1
@@ -258,6 +261,11 @@ for _ = 1, 4 do
     table.insert(hitmarker_lines, line)
 end
 local hitmarker_expires = 0
+local crosshair_dot = Drawing.new("Circle")
+crosshair_dot.Visible = false
+crosshair_dot.Filled = true
+crosshair_dot.NumSides = 16
+crosshair_dot.ZIndex = 999
 
 local function hide_visual_lines(lines)
     for _, line in ipairs(lines) do
@@ -268,6 +276,7 @@ end
 local function update_crosshair()
     if not SilentAimSettings.CrosshairEnabled then
         hide_visual_lines(crosshair_lines)
+        crosshair_dot.Visible = false
         return
     end
     local center = Camera.ViewportSize * 0.5
@@ -286,6 +295,10 @@ local function update_crosshair()
         line.From, line.To = pair[1], pair[2]
         line.Color, line.Thickness, line.Visible = color, thickness, true
     end
+    crosshair_dot.Visible = SilentAimSettings.CrosshairDotEnabled
+    crosshair_dot.Position = center
+    crosshair_dot.Radius = math.max(1, SilentAimSettings.CrosshairDotRadius)
+    crosshair_dot.Color = color
 end
 
 local function show_hitmarker()
@@ -735,8 +748,47 @@ local function applyPlayerOffsets()
     end
 end
 
+pcall(function()
+    RunService:UnbindFromRenderStep("DauxPlayerPositionOffsets")
+    RunService:BindToRenderStep("DauxPlayerPositionOffsets", Enum.RenderPriority.Last.Value, function()
+        if SilentAimSettings.RageOffsetEnabled then
+            applyPlayerOffsets()
+        elseif next(PlayerOffsetPrevious) then
+            restorePlayerOffsets()
+        end
+    end)
+end)
+
 local function getMousePosition()
     return GetMouseLocation(UserInputService)
+end
+
+local function applyAntiAim()
+    if not SilentAimSettings.RageEnabled or not SilentAimSettings.RageAntiAimEnabled then return end
+    local character = LocalPlayer.Character
+    local root = character and FindFirstChild(character, "HumanoidRootPart")
+    if not root or not root:IsA("BasePart") then return end
+
+    local yaw_mode = SilentAimSettings.RageAntiAimYaw
+    local yaw = math.rad(180)
+    if yaw_mode == "Spin" then
+        yaw = math.rad((tick() * SilentAimSettings.RageAntiAimSpinSpeed * 36) % 360)
+    elseif yaw_mode == "Jitter" then
+        local direction = math.floor(tick() * 20) % 2 == 0 and 1 or -1
+        yaw = math.rad(180 + direction * SilentAimSettings.RageAntiAimJitter)
+    elseif yaw_mode == "Left" then
+        yaw = math.rad(-90)
+    elseif yaw_mode == "Right" then
+        yaw = math.rad(90)
+    end
+
+    local pitch = 0
+    if SilentAimSettings.RageAntiAimPitch == "Up" then
+        pitch = math.rad(-45)
+    elseif SilentAimSettings.RageAntiAimPitch == "Down" then
+        pitch = math.rad(45)
+    end
+    root.CFrame = CFrame.new(root.Position) * CFrame.Angles(pitch, yaw, 0)
 end
 
 local function IsPlayerVisible(Player, mode)
@@ -919,8 +971,9 @@ function Library:CreateWindow(properties)
             tab.Selected = selected
             for _, candidate in ipairs(tab.Subtabs) do
                 local active = candidate == selected
-                candidate.Button.BackgroundColor3 = active and Color3.fromRGB(65, 65, 65) or Color3.fromRGB(30, 30, 30)
+                candidate.Button.BackgroundTransparency = 1
                 candidate.Button.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(145, 145, 145)
+                candidate.Underline.Visible = active
                 for _, section in ipairs(candidate.Sections) do
                     local holder = section.Holder
                     if holder and holder.Parent and holder.Parent.Parent then
@@ -935,15 +988,26 @@ function Library:CreateWindow(properties)
             local button = Instance.new("TextButton")
             button.Name = subtab_name
             button.AutoButtonColor = false
-            button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            button.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            button.BackgroundTransparency = 1
             button.BorderSizePixel = 0
             button.Font = Enum.Font.Code
             button.Text = subtab_name
             button.TextColor3 = Color3.fromRGB(145, 145, 145)
             button.TextSize = 11
-            button.Size = UDim2.fromOffset(math.max(70, #subtab_name * 7 + 20), 26)
+            button.Size = UDim2.fromOffset(math.max(70, #subtab_name * 7 + 20), 28)
             button.Parent = subtab_bar
+            local underline = Instance.new("Frame")
+            underline.Name = "ActiveUnderline"
+            underline.AnchorPoint = Vector2.new(0, 1)
+            underline.BackgroundColor3 = Color3.fromRGB(255, 120, 30)
+            underline.BorderSizePixel = 0
+            underline.Position = UDim2.new(0, 8, 1, -2)
+            underline.Size = UDim2.new(1, -16, 0, 2)
+            underline.Visible = false
+            underline.Parent = button
             subtab.Button = button
+            subtab.Underline = underline
             table.insert(tab.Subtabs, subtab)
             button.MouseButton1Click:Connect(function() select_subtab(subtab) end)
             if not tab.Selected then select_subtab(subtab) end
@@ -1086,7 +1150,6 @@ local function set_aim_enabled(mode, value)
         SilentAimSettings.LegitEnabled = value
         if value then
             SilentAimSettings.RageEnabled = false
-            SilentAimSettings.AimMode = "Legit"
             if Toggles.RageEnabled then Toggles.RageEnabled.Value = false end
             if rage_enabled and rage_enabled.Set then rage_enabled:Set(false) end
         end
@@ -1094,7 +1157,6 @@ local function set_aim_enabled(mode, value)
         SilentAimSettings.RageEnabled = value
         if value then
             SilentAimSettings.LegitEnabled = false
-            SilentAimSettings.AimMode = "Rage"
             if Toggles.LegitEnabled then Toggles.LegitEnabled.Value = false end
             if legit_enabled and legit_enabled.Set then legit_enabled:Set(false) end
         end
@@ -1209,7 +1271,7 @@ end})
 RageAim:AddSlider({Name = "Rage Hit Chance", Min = 0, Max = 100, Default = SilentAimSettings.RageHitChance, Flag = "RageHitChance", Callback = function(value)
     SilentAimSettings.RageHitChance = value
 end})
-RageAim:AddSlider({Name = "Rage FOV", Min = 10, Max = 360, Default = SilentAimSettings.RageFOV, Flag = "RageFOV", Callback = function(value)
+RageAim:AddSlider({Name = "Target Selection FOV", Description = "Maximum screen-space distance used to choose a Rage target.", Min = 10, Max = 360, Default = SilentAimSettings.RageFOV, Flag = "RageFOV", Callback = function(value)
     SilentAimSettings.RageFOV = value
 end})
 RageAim:AddCheckbox({Name = "Rage Team Check", Default = SilentAimSettings.RageTeamCheck, Flag = "RageTeamCheck", Callback = function(value)
@@ -1223,6 +1285,24 @@ RageAim:AddCheckbox({Name = "Rage Prediction", Default = SilentAimSettings.RageP
 end})
 RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
     SilentAimSettings.RagePredictionAmount = value
+end})
+
+local RageAntiAim = Rage:AddGroup("Anti-Aim", Library.Icons.ghost)
+local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = SilentAimSettings.RageAntiAimEnabled, Flag = "RageAntiAimEnabled", Callback = function(value)
+    SilentAimSettings.RageAntiAimEnabled = value
+end})
+Toggles.RageAntiAimEnabled = bind_control(Toggles, "RageAntiAimEnabled", rage_anti_aim, SilentAimSettings.RageAntiAimEnabled)
+RageAntiAim:AddDropdown({Name = "Yaw", Items = {"Backward", "Spin", "Jitter", "Left", "Right"}, Default = SilentAimSettings.RageAntiAimYaw, Flag = "RageAntiAimYaw", Callback = function(value)
+    SilentAimSettings.RageAntiAimYaw = value
+end})
+RageAntiAim:AddDropdown({Name = "Pitch", Items = {"None", "Up", "Down"}, Default = SilentAimSettings.RageAntiAimPitch, Flag = "RageAntiAimPitch", Callback = function(value)
+    SilentAimSettings.RageAntiAimPitch = value
+end})
+RageAntiAim:AddSlider({Name = "Spin Speed", Min = 1, Max = 30, Default = SilentAimSettings.RageAntiAimSpinSpeed, Rounding = 0, Flag = "RageAntiAimSpinSpeed", Callback = function(value)
+    SilentAimSettings.RageAntiAimSpinSpeed = value
+end})
+RageAntiAim:AddSlider({Name = "Jitter", Min = 0, Max = 180, Default = SilentAimSettings.RageAntiAimJitter, Rounding = 0, Flag = "RageAntiAimJitter", Callback = function(value)
+    SilentAimSettings.RageAntiAimJitter = value
 end})
 
 local RageEnvironment = Rage:AddGroup("Environment Manipulation", Library.Icons.ghost)
@@ -1269,20 +1349,47 @@ local offset_team_check = RageOffset:AddCheckbox({Name = "Offset Team Check", De
 end})
 Toggles.RageOffsetTeamCheck = bind_control(Toggles, "RageOffsetTeamCheck", offset_team_check, SilentAimSettings.RageOffsetTeamCheck)
 
+local RageVisuals = Rage:AddGroup("Silent Aim Visuals", Library.Icons.pallet)
+local rage_fov_visible = RageVisuals:AddCheckbox({Name = "Show FOV Circle", Default = SilentAimSettings.RageFOVVisible, Flag = "RageFOVVisible", Callback = function(value)
+    if Toggles.Visible then Toggles.Visible.Value = value end
+    fov_circle.Visible = value
+    SilentAimSettings.RageFOVVisible = value
+end})
+Toggles.Visible = bind_control(Toggles, "Visible", rage_fov_visible, SilentAimSettings.RageFOVVisible)
+local rage_fov_color = RageVisuals:AddColorPicker({Name = "FOV Color", Default = SilentAimSettings.RageFOVColor, Flag = "RageFOVColor", Callback = function(value)
+    if Options.Color then Options.Color.Value = value end
+    fov_circle.Color = value
+    SilentAimSettings.RageFOVColor = value
+end})
+Options.Color = bind_control(Options, "Color", rage_fov_color, SilentAimSettings.RageFOVColor)
+local rage_fov_radius = RageVisuals:AddSlider({Name = "Visual Circle Radius", Description = "Drawing size only; does not change target selection.", Min = 0, Max = 360, Default = SilentAimSettings.RageCircleRadius, Flag = "RageCircleRadius", Callback = function(value)
+    if Options.Radius then Options.Radius.Value = value end
+    fov_circle.Radius = value
+    SilentAimSettings.RageCircleRadius = value
+end})
+Options.Radius = bind_control(Options, "Radius", rage_fov_radius, SilentAimSettings.RageCircleRadius)
+RageVisuals:AddSlider({Name = "FOV Thickness", Min = 1, Max = 4, Default = SilentAimSettings.RageFOVThickness, Rounding = 0, Flag = "RageFOVThickness", Callback = function(value)
+    SilentAimSettings.RageFOVThickness = value
+    fov_circle.Thickness = value
+end})
+local rage_mouse_position = RageVisuals:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
+    if Toggles.MousePosition then Toggles.MousePosition.Value = value end
+    silent_target_highlight.Enabled = value
+    SilentAimSettings.RageShowSilentAimTarget = value
+end})
+Toggles.MousePosition = bind_control(Toggles, "MousePosition", rage_mouse_position, SilentAimSettings.RageShowSilentAimTarget)
+local rage_mouse_color = RageVisuals:AddColorPicker({Name = "Target Chams Color", Default = SilentAimSettings.RageTargetColor, Flag = "RageTargetColor", Callback = function(value)
+    if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end
+    silent_target_highlight.FillColor = value
+    silent_target_highlight.OutlineColor = value
+    SilentAimSettings.RageTargetColor = value
+end})
+Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
+
 Window:AddCategory("Visuals")
 local VisualsTab = Window:AddTab("Visuals", Library.Icons.pallet)
 local Visuals = add_subtab(VisualsTab, "Aim Visuals")
-local VisualGroup = Visuals:AddGroup("Field Of View", Library.Icons.crosshairs)
-local visible = VisualGroup:AddCheckbox({Name = "Show FOV Circle", Default = SilentAimSettings.FOVVisible, Flag = "Visible", Callback = function(value)
-    if Toggles.Visible then Toggles.Visible.Value = value end
-    fov_circle.Visible = value
-    SilentAimSettings.FOVVisible = value
-end})
-Toggles.Visible = bind_control(Toggles, "Visible", visible, SilentAimSettings.FOVVisible)
-local color = VisualGroup:AddColorPicker({Name = "FOV Color", Default = Color3.fromRGB(54, 57, 241), Flag = "Color", Callback = function(value) if Options.Color then Options.Color.Value = value end; fov_circle.Color = value end})
-Options.Color = bind_control(Options, "Color", color, Color3.fromRGB(54, 57, 241))
-local radius = VisualGroup:AddSlider({Name = "FOV Circle Radius", Min = 0, Max = 360, Default = SilentAimSettings.FOVRadius, Flag = "Radius", Callback = function(value) if Options.Radius then Options.Radius.Value = value end; fov_circle.Radius = value; SilentAimSettings.FOVRadius = value end})
-Options.Radius = bind_control(Options, "Radius", radius, SilentAimSettings.FOVRadius)
+local VisualGroup = Visuals:AddGroup("Camera", Library.Icons.pallet)
 local fov_enabled = VisualGroup:AddCheckbox({Name = "FOV Override", Description = "Overrides the client camera field of view.", Default = SilentAimSettings.FovEnabled, Flag = "FovEnabled", Callback = function(value)
     SilentAimSettings.FovEnabled = value
     if Toggles.EQR_FovEnabled then Toggles.EQR_FovEnabled.Value = value end
@@ -1294,45 +1401,45 @@ local fov_value = VisualGroup:AddSlider({Name = "Camera FOV", Description = "Cam
     if SilentAimSettings.FovEnabled then applyFov() end
 end})
 Options.FovValue = bind_control(Options, "FovValue", fov_value, SilentAimSettings.FovValue)
-local mouse_position = VisualGroup:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.ShowSilentAimTarget, Flag = "MousePosition", Callback = function(value)
-    if Toggles.MousePosition then Toggles.MousePosition.Value = value end
-    mouse_box.Visible = value
-    SilentAimSettings.ShowSilentAimTarget = value
-end})
-Toggles.MousePosition = bind_control(Toggles, "MousePosition", mouse_position, SilentAimSettings.ShowSilentAimTarget)
-local mouse_color = VisualGroup:AddColorPicker({Name = "Target Color", Default = Color3.fromRGB(54, 57, 241), Flag = "MouseVisualizeColor", Callback = function(value) if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end; mouse_box.Color = value end})
-Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", mouse_color, Color3.fromRGB(54, 57, 241))
+local OverlayGroup = Visuals:AddGroup("Overlays", Library.Icons.crosshairs, "Right")
 
-local crosshair = VisualGroup:AddCheckbox({Name = "Crosshair", Description = "Draws a small centered crosshair.", Default = SilentAimSettings.CrosshairEnabled, Flag = "daux_crosshair", Callback = function(value)
+local crosshair = OverlayGroup:AddCheckbox({Name = "Crosshair", Description = "Draws a small centered crosshair.", Default = SilentAimSettings.CrosshairEnabled, Flag = "daux_crosshair", Callback = function(value)
     SilentAimSettings.CrosshairEnabled = value
 end})
 Toggles.DauxCrosshair = bind_control(Toggles, "DauxCrosshair", crosshair, SilentAimSettings.CrosshairEnabled)
-local crosshair_color = VisualGroup:AddColorPicker({Name = "Crosshair Color", Default = SilentAimSettings.CrosshairColor, Flag = "daux_crosshair_color", Callback = function(value)
+local crosshair_color = OverlayGroup:AddColorPicker({Name = "Crosshair Color", Default = SilentAimSettings.CrosshairColor, Flag = "daux_crosshair_color", Callback = function(value)
     SilentAimSettings.CrosshairColor = value
 end})
 Options.DauxCrosshairColor = bind_control(Options, "DauxCrosshairColor", crosshair_color, SilentAimSettings.CrosshairColor)
-VisualGroup:AddSlider({Name = "Crosshair Size", Min = 2, Max = 16, Default = SilentAimSettings.CrosshairSize, Rounding = 0, Flag = "daux_crosshair_size", Callback = function(value)
+OverlayGroup:AddSlider({Name = "Crosshair Size", Min = 2, Max = 16, Default = SilentAimSettings.CrosshairSize, Rounding = 0, Flag = "daux_crosshair_size", Callback = function(value)
     SilentAimSettings.CrosshairSize = value
 end})
-VisualGroup:AddSlider({Name = "Crosshair Gap", Min = 0, Max = 16, Default = SilentAimSettings.CrosshairGap, Rounding = 0, Flag = "daux_crosshair_gap", Callback = function(value)
+OverlayGroup:AddSlider({Name = "Crosshair Gap", Min = 0, Max = 16, Default = SilentAimSettings.CrosshairGap, Rounding = 0, Flag = "daux_crosshair_gap", Callback = function(value)
     SilentAimSettings.CrosshairGap = value
 end})
-VisualGroup:AddSlider({Name = "Crosshair Thickness", Min = 1, Max = 4, Default = SilentAimSettings.CrosshairThickness, Rounding = 0, Flag = "daux_crosshair_thickness", Callback = function(value)
+OverlayGroup:AddSlider({Name = "Crosshair Thickness", Min = 1, Max = 4, Default = SilentAimSettings.CrosshairThickness, Rounding = 0, Flag = "daux_crosshair_thickness", Callback = function(value)
     SilentAimSettings.CrosshairThickness = value
 end})
+local crosshair_dot_toggle = OverlayGroup:AddCheckbox({Name = "Center Dot", Default = SilentAimSettings.CrosshairDotEnabled, Flag = "daux_crosshair_dot", Callback = function(value)
+    SilentAimSettings.CrosshairDotEnabled = value
+end})
+Toggles.DauxCrosshairDot = bind_control(Toggles, "DauxCrosshairDot", crosshair_dot_toggle, SilentAimSettings.CrosshairDotEnabled)
+OverlayGroup:AddSlider({Name = "Dot Radius", Min = 1, Max = 5, Default = SilentAimSettings.CrosshairDotRadius, Rounding = 0, Flag = "daux_crosshair_dot_radius", Callback = function(value)
+    SilentAimSettings.CrosshairDotRadius = value
+end})
 
-local hitmarker = VisualGroup:AddCheckbox({Name = "Hitmarker", Description = "Shows a marker when the existing damage detector confirms a hit.", Default = SilentAimSettings.HitmarkerEnabled, Flag = "daux_hitmarker", Callback = function(value)
+local hitmarker = OverlayGroup:AddCheckbox({Name = "Hitmarker", Description = "Shows a marker when the existing damage detector confirms a hit.", Default = SilentAimSettings.HitmarkerEnabled, Flag = "daux_hitmarker", Callback = function(value)
     SilentAimSettings.HitmarkerEnabled = value
 end})
 Toggles.DauxHitmarker = bind_control(Toggles, "DauxHitmarker", hitmarker, SilentAimSettings.HitmarkerEnabled)
-local hitmarker_color = VisualGroup:AddColorPicker({Name = "Hitmarker Color", Default = SilentAimSettings.HitmarkerColor, Flag = "daux_hitmarker_color", Callback = function(value)
+local hitmarker_color = OverlayGroup:AddColorPicker({Name = "Hitmarker Color", Default = SilentAimSettings.HitmarkerColor, Flag = "daux_hitmarker_color", Callback = function(value)
     SilentAimSettings.HitmarkerColor = value
 end})
 Options.DauxHitmarkerColor = bind_control(Options, "DauxHitmarkerColor", hitmarker_color, SilentAimSettings.HitmarkerColor)
-VisualGroup:AddSlider({Name = "Hitmarker Size", Min = 4, Max = 20, Default = SilentAimSettings.HitmarkerSize, Rounding = 0, Flag = "daux_hitmarker_size", Callback = function(value)
+OverlayGroup:AddSlider({Name = "Hitmarker Size", Min = 4, Max = 20, Default = SilentAimSettings.HitmarkerSize, Rounding = 0, Flag = "daux_hitmarker_size", Callback = function(value)
     SilentAimSettings.HitmarkerSize = value
 end})
-VisualGroup:AddSlider({Name = "Hitmarker Duration", Min = 0.05, Max = 0.6, Default = SilentAimSettings.HitmarkerDuration, Decimals = 2, Flag = "daux_hitmarker_duration", Callback = function(value)
+OverlayGroup:AddSlider({Name = "Hitmarker Duration", Min = 0.05, Max = 0.6, Default = SilentAimSettings.HitmarkerDuration, Decimals = 2, Flag = "daux_hitmarker_duration", Callback = function(value)
     SilentAimSettings.HitmarkerDuration = value
 end})
 
@@ -1414,9 +1521,9 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Options.RageOffsetY then Options.RageOffsetY:SetValue(SilentAimSettings.RageOffsetY) end
         if Options.RageOffsetZ then Options.RageOffsetZ:SetValue(SilentAimSettings.RageOffsetZ) end
         TriggerRandom = Random.new(SilentAimSettings.TriggerBotSeed)
-        Toggles.Visible:SetValue(SilentAimSettings.FOVVisible)
-        Options.Radius:SetValue(SilentAimSettings.FOVRadius)
-        Toggles.MousePosition:SetValue(SilentAimSettings.ShowSilentAimTarget)
+        Toggles.Visible:SetValue(SilentAimSettings.RageFOVVisible)
+        Options.Radius:SetValue(SilentAimSettings.RageCircleRadius)
+        Toggles.MousePosition:SetValue(SilentAimSettings.RageShowSilentAimTarget)
         Toggles.Prediction:SetValue(SilentAimSettings.MouseHitPrediction)
         Options.Amount:SetValue(SilentAimSettings.MouseHitPredictionAmount)
     end
@@ -2174,17 +2281,13 @@ resume(create(function()
             restoreLookCollide()
         end
 
-        if SilentAimSettings.RageEnabled
-        then
-            if SilentAimSettings.RageEnabled and SilentAimSettings.RageOffsetEnabled then
-                applyPlayerOffsets()
-            else
-                restorePlayerOffsets()
-            end
+        if SilentAimSettings.RageOffsetEnabled then
+            applyPlayerOffsets()
         else
-            restoreLookCollide()
-            restorePlayerOffsets()
+            if next(PlayerOffsetPrevious) then restorePlayerOffsets() end
         end
+
+        applyAntiAim()
 
         if SilentAimSettings.LegitEnabled then
             local Activation = SilentAimSettings.LegitActivation
@@ -2206,26 +2309,34 @@ resume(create(function()
             end
         end
 
-        if Toggles.MousePosition.Value and is_aim_active() then
-            local target_mode = SilentAimSettings.RageEnabled and "Rage" or "Legit"
-            local target_part = getClosestPlayer(target_mode)
+        if Toggles.MousePosition.Value and SilentAimSettings.RageEnabled then
+            local target_part = getClosestPlayer("Rage")
             if target_part then
-                local Root = target_part.Parent.PrimaryPart or target_part
-                local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position);
-                -- using PrimaryPart instead because if your Target Part is "Random" it will flicker the square between the Target's Head and HumanoidRootPart (its annoying)
-                
-                mouse_box.Visible = IsOnScreen
-                mouse_box.Position = Vector2.new(RootToViewportPoint.X, RootToViewportPoint.Y)
-            else 
-                mouse_box.Visible = false 
-                mouse_box.Position = Vector2.new()
+                local target_character = target_part.Parent
+                if target_character and target_character:IsA("Model") then
+                    silent_target_highlight.Adornee = target_character
+                    silent_target_highlight.FillColor = SilentAimSettings.RageTargetColor
+                    silent_target_highlight.OutlineColor = SilentAimSettings.RageTargetColor
+                    silent_target_highlight.Enabled = true
+                else
+                    silent_target_highlight.Adornee = nil
+                    silent_target_highlight.Enabled = false
+                end
+            else
+                silent_target_highlight.Adornee = nil
+                silent_target_highlight.Enabled = false
             end
+        else
+            silent_target_highlight.Adornee = nil
+            silent_target_highlight.Enabled = false
         end
         
-        if Toggles.Visible.Value then 
+        if Toggles.Visible.Value and SilentAimSettings.RageEnabled then 
             fov_circle.Visible = Toggles.Visible.Value
             fov_circle.Color = Options.Color.Value
             fov_circle.Position = getMousePosition()
+        else
+            fov_circle.Visible = false
         end
     end)
 end))
