@@ -957,9 +957,26 @@ function Library:CreateWindow(properties)
         page.Right.Size = UDim2.new(0.5, -10, 1, -34)
 
         local tab = {Name = name, Icon = icon, Raw = page, Subtabs = {}, Selected = nil}
+        local subtab_icons = {
+            Aimbot = Library.Icons.crosshairs,
+            Prediction = Library.Icons.crosshairs,
+            Visuals = Library.Icons.pallet,
+            Utilities = Library.Icons.code,
+            Movement = Library.Icons.ghost,
+            Status = Library.Icons.code,
+            Files = Library.Icons.save,
+            Browser = Library.Icons.user,
+            ESP = Library.Icons.user,
+            ["Auto Erad"] = Library.Icons.hammer,
+            Diagnostics = Library.Icons.code,
+            World = Library.Icons.pallet
+        }
         local subtab_bar = Instance.new("Frame")
         subtab_bar.Name = "Subtabs"
-        subtab_bar.BackgroundTransparency = 1
+        subtab_bar.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+        subtab_bar.BackgroundTransparency = 0
+        subtab_bar.BorderColor3 = Color3.fromRGB(40, 40, 40)
+        subtab_bar.BorderSizePixel = 1
         subtab_bar.Size = UDim2.new(1, 0, 0, 28)
         subtab_bar.Parent = page.Page
         local subtab_layout = Instance.new("UIListLayout")
@@ -971,9 +988,10 @@ function Library:CreateWindow(properties)
             tab.Selected = selected
             for _, candidate in ipairs(tab.Subtabs) do
                 local active = candidate == selected
-                candidate.Button.BackgroundTransparency = 1
-                candidate.Button.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(145, 145, 145)
-                candidate.Underline.Visible = active
+                candidate.Button.BackgroundTransparency = 0
+                candidate.Button.BackgroundColor3 = active and Color3.fromRGB(45, 45, 45) or Color3.fromRGB(23, 23, 23)
+                candidate.Button.BorderColor3 = active and Color3.fromRGB(255, 120, 30) or Color3.fromRGB(40, 40, 40)
+                candidate.Label.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(145, 145, 145)
                 for _, section in ipairs(candidate.Sections) do
                     local holder = section.Holder
                     if holder and holder.Parent and holder.Parent.Parent then
@@ -988,26 +1006,34 @@ function Library:CreateWindow(properties)
             local button = Instance.new("TextButton")
             button.Name = subtab_name
             button.AutoButtonColor = false
-            button.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-            button.BackgroundTransparency = 1
-            button.BorderSizePixel = 0
-            button.Font = Enum.Font.Code
-            button.Text = subtab_name
-            button.TextColor3 = Color3.fromRGB(145, 145, 145)
-            button.TextSize = 11
-            button.Size = UDim2.fromOffset(math.max(70, #subtab_name * 7 + 20), 28)
+            button.BackgroundColor3 = Color3.fromRGB(23, 23, 23)
+            button.BackgroundTransparency = 0
+            button.BorderColor3 = Color3.fromRGB(40, 40, 40)
+            button.BorderSizePixel = 1
+            button.Text = ""
+            button.Size = UDim2.fromOffset(math.max(84, #subtab_name * 6 + 38), 28)
             button.Parent = subtab_bar
-            local underline = Instance.new("Frame")
-            underline.Name = "ActiveUnderline"
-            underline.AnchorPoint = Vector2.new(0, 1)
-            underline.BackgroundColor3 = Color3.fromRGB(255, 120, 30)
-            underline.BorderSizePixel = 0
-            underline.Position = UDim2.new(0, 8, 1, -2)
-            underline.Size = UDim2.new(1, -16, 0, 2)
-            underline.Visible = false
-            underline.Parent = button
+            local icon = Instance.new("ImageLabel")
+            icon.Name = "Icon"
+            icon.BackgroundTransparency = 1
+            icon.Position = UDim2.fromOffset(8, 6)
+            icon.Size = UDim2.fromOffset(16, 16)
+            icon.Image = subtab_icons[subtab_name] or tab.Icon or ""
+            icon.ImageColor3 = Color3.fromRGB(205, 205, 205)
+            icon.Parent = button
+            local label = Instance.new("TextLabel")
+            label.Name = "Label"
+            label.BackgroundTransparency = 1
+            label.Position = UDim2.fromOffset(29, 0)
+            label.Size = UDim2.new(1, -33, 1, 0)
+            label.Font = Enum.Font.Code
+            label.Text = subtab_name
+            label.TextColor3 = Color3.fromRGB(145, 145, 145)
+            label.TextSize = 10
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            label.Parent = button
             subtab.Button = button
-            subtab.Underline = underline
+            subtab.Label = label
             table.insert(tab.Subtabs, subtab)
             button.MouseButton1Click:Connect(function() select_subtab(subtab) end)
             if not tab.Selected then select_subtab(subtab) end
