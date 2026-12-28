@@ -517,7 +517,7 @@ local Passed, Statement = pcall(function()
 	--
 	function pages:CreateCategoryBar()
 		local Category = {Page = self, Items = {}, Selected = nil}
-		local page = self.Page
+		local page = self
 		page.Left.Position = UDim2.new(0, 0, 0, 72)
 		page.Left.Size = UDim2.new(0.5, -10, 1, -72)
 		page.Right.Position = UDim2.new(0.5, 10, 0, 72)
@@ -533,6 +533,9 @@ local Passed, Statement = pcall(function()
 			Size = UDim2.new(1, 0, 0, 68),
 			ZIndex = 5
 		})
+		local bar_corner = Instance.new("UICorner")
+		bar_corner.CornerRadius = UDim.new(0, 4)
+		bar_corner.Parent = bar
 		utility:RenderObject("TextLabel", {
 			BackgroundTransparency = 1,
 			Parent = bar,
@@ -582,6 +585,9 @@ local Passed, Statement = pcall(function()
 				Text = "",
 				ZIndex = 6
 			})
+			local button_corner = Instance.new("UICorner")
+			button_corner.CornerRadius = UDim.new(0, 4)
+			button_corner.Parent = item.Button
 			item.Icon = utility:RenderObject("ImageLabel", {
 				BackgroundTransparency = 1,
 				Image = icon or "",

@@ -1156,9 +1156,6 @@ legit_enabled = LegitAim:AddCheckbox({Name = "Legit Enabled", Default = SilentAi
     set_aim_enabled("Legit", value)
 end})
 Toggles.LegitEnabled = bind_control(Toggles, "LegitEnabled", legit_enabled, SilentAimSettings.LegitEnabled)
-LegitAim:AddKeybind({Name = "Legit key", Default = Enum.KeyCode.LeftControl, Flag = "LegitEnabledKey", Callback = function()
-    Toggles.LegitEnabled:SetValue(not Toggles.LegitEnabled.Value)
-end})
 LegitAim:AddDropdown({Name = "Activation", Items = {"Always", "Right Mouse", "Left Mouse"}, Default = SilentAimSettings.LegitActivation, Flag = "LegitActivation", Callback = function(value)
     SilentAimSettings.LegitActivation = value
 end})
@@ -1189,9 +1186,6 @@ local trigger_enabled = LegitTrigger:AddCheckbox({Name = "TriggerBot Enabled", D
     SilentAimSettings.TriggerBotEnabled = value
 end})
 Toggles.TriggerBotEnabled = bind_control(Toggles, "TriggerBotEnabled", trigger_enabled, SilentAimSettings.TriggerBotEnabled)
-LegitTrigger:AddKeybind({Name = "TriggerBot key", Default = Enum.KeyCode.R, Flag = "TriggerBotKey", Callback = function()
-    Toggles.TriggerBotEnabled:SetValue(not Toggles.TriggerBotEnabled.Value)
-end})
 local trigger_delay = LegitTrigger:AddSlider({Name = "Trigger Delay (ms)", Min = 0, Max = 500, Default = SilentAimSettings.TriggerBotDelay, Rounding = 0, Flag = "TriggerBotDelay", Callback = function(value)
     SilentAimSettings.TriggerBotDelay = value
 end})
@@ -1240,9 +1234,6 @@ rage_enabled = RageAim:AddCheckbox({Name = "Rage Enabled", Default = SilentAimSe
     set_aim_enabled("Rage", value)
 end})
 Toggles.RageEnabled = bind_control(Toggles, "RageEnabled", rage_enabled, SilentAimSettings.RageEnabled)
-RageAim:AddKeybind({Name = "Rage key", Default = Enum.KeyCode.LeftAlt, Flag = "RageEnabledKey", Callback = function()
-    Toggles.RageEnabled:SetValue(not Toggles.RageEnabled.Value)
-end})
 RageAim:AddDropdown({Name = "Rage Target Part", Items = {"Head", "HumanoidRootPart", "Random"}, Default = SilentAimSettings.RageTargetPart, Flag = "RageTargetPart", Callback = function(value)
     SilentAimSettings.RageTargetPart = value
 end})
@@ -1292,9 +1283,6 @@ local look_collide_enabled = RageEnvironment:AddCheckbox({Name = "Look Collide",
     if not value then restoreLookCollide() end
 end})
 Toggles.LookCollideEnabled = bind_control(Toggles, "LookCollideEnabled", look_collide_enabled, SilentAimSettings.LookCollideEnabled)
-RageEnvironment:AddKeybind({Name = "Look Collide key", Default = Enum.KeyCode.V, Flag = "LookCollideKey", Callback = function()
-    Toggles.LookCollideEnabled:SetValue(not Toggles.LookCollideEnabled.Value)
-end})
 local look_distance = RageEnvironment:AddSlider({Name = "Look Distance", Min = 25, Max = 5000, Default = SilentAimSettings.LookCollideDistance, Rounding = 0, Flag = "LookCollideDistance", Callback = function(value)
     SilentAimSettings.LookCollideDistance = value
 end})
@@ -1306,9 +1294,6 @@ local rage_offset_enabled = RageOffset:AddCheckbox({Name = "Offset Other Players
     if not value then restorePlayerOffsets() end
 end})
 Toggles.RageOffsetEnabled = bind_control(Toggles, "RageOffsetEnabled", rage_offset_enabled, SilentAimSettings.RageOffsetEnabled)
-RageOffset:AddKeybind({Name = "Player Offset key", Default = Enum.KeyCode.B, Flag = "RageOffsetKey", Callback = function()
-    Toggles.RageOffsetEnabled:SetValue(not Toggles.RageOffsetEnabled.Value)
-end})
 local offset_mode = RageOffset:AddDropdown({Name = "Offset Mode", Items = {"World", "Camera"}, Default = SilentAimSettings.RageOffsetMode, Flag = "RageOffsetMode", Callback = function(value)
     SilentAimSettings.RageOffsetMode = value
 end})
@@ -1629,9 +1614,6 @@ else
             eqr_states[name] = value
         end})
         eqr_controls[name] = checkbox
-        group:AddKeybind({Name = name .. " key", Description = "Toggle " .. name .. " with this key.", Flag = "eqr_key_" .. name:gsub("%W", "_"), Callback = function()
-            checkbox:Set(not checkbox:Get())
-        end})
     end
 
     local movement_group = EQRMovement:AddGroup("Movement", Library.Icons.ghost)
@@ -1689,9 +1671,6 @@ local world_fullbright = WorldLightingGroup:AddCheckbox({Name = "Full Bright", D
     applyWorldVisuals()
 end})
 Toggles.WorldFullBright = bind_control(Toggles, "WorldFullBright", world_fullbright, SilentAimSettings.FullBrightEnabled)
-WorldLightingGroup:AddKeybind({Name = "Full Bright key", Description = "Toggle Full Bright with this key.", Default = Enum.KeyCode.P, Flag = "world_fullbright_key", Callback = function()
-    Toggles.WorldFullBright:SetValue(not Toggles.WorldFullBright.Value)
-end})
 
 WorldLightingGroup:AddSlider({Name = "Brightness", Description = "Local scene brightness used by Full Bright.", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(value)
     SilentAimSettings.WorldBrightness = value
@@ -1773,9 +1752,6 @@ end
 
 local function add_bound_checkbox(group, name, flag, initial, callback)
     local control = group:AddCheckbox({Name = name, Flag = flag, Default = initial, Callback = callback})
-    group:AddKeybind({Name = name .. " key", Flag = flag .. "_key", Callback = function()
-        control:Set(not control:Get())
-    end})
     return control
 end
 
