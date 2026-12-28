@@ -515,6 +515,93 @@ local Passed, Statement = pcall(function()
 		return setmetatable(Page, pages)
 	end
 	--
+	function pages:CreateCategoryBar()
+		local Category = {Page = self, Items = {}, Selected = nil}
+		local page = self.Page
+		page.Left.Position = UDim2.new(0, 0, 0, 72)
+		page.Left.Size = UDim2.new(0.5, -10, 1, -72)
+		page.Right.Position = UDim2.new(0.5, 10, 0, 72)
+		page.Right.Size = UDim2.new(0.5, -10, 1, -72)
+
+		local bar = utility:RenderObject("Frame", {
+			BackgroundColor3 = Color3.fromRGB(12, 12, 12),
+			BackgroundTransparency = 0,
+			BorderColor3 = Color3.fromRGB(40, 40, 40),
+			BorderSizePixel = 1,
+			Parent = page.Page,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.new(1, 0, 0, 68),
+			ZIndex = 5
+		})
+		utility:RenderObject("TextLabel", {
+			BackgroundTransparency = 1,
+			Parent = bar,
+			Position = UDim2.fromOffset(12, 5),
+			Size = UDim2.fromOffset(100, 16),
+			Font = "Code",
+			Text = "Category",
+			TextColor3 = Color3.fromRGB(180, 180, 180),
+			TextSize = 10,
+			TextXAlignment = "Left",
+			ZIndex = 6
+		})
+		local holder = utility:RenderObject("Frame", {
+			BackgroundTransparency = 1,
+			Parent = bar,
+			Position = UDim2.fromOffset(8, 25),
+			Size = UDim2.new(1, -16, 0, 36),
+			ZIndex = 6
+		})
+		utility:RenderObject("UIListLayout", {
+			FillDirection = "Horizontal",
+			Padding = UDim.new(0, 5),
+			Parent = holder,
+			SortOrder = "LayoutOrder"
+		})
+
+		function Category:Select(item)
+			self.Selected = item
+			for _, candidate in ipairs(self.Items) do
+				local active = candidate == item
+				candidate.Button.BackgroundColor3 = active and Color3.fromRGB(45, 45, 45) or Color3.fromRGB(23, 23, 23)
+				candidate.Button.BorderColor3 = active and Color3.fromRGB(255, 120, 30) or Color3.fromRGB(40, 40, 40)
+				candidate.Icon.ImageColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 150, 150)
+			end
+		end
+
+		function Category:Add(name, icon, callback)
+			local item = {Name = name}
+			item.Button = utility:RenderObject("TextButton", {
+				AutoButtonColor = false,
+				BackgroundColor3 = Color3.fromRGB(23, 23, 23),
+				BackgroundTransparency = 0,
+				BorderColor3 = Color3.fromRGB(40, 40, 40),
+				BorderSizePixel = 1,
+				Parent = holder,
+				Size = UDim2.fromOffset(42, 34),
+				Text = "",
+				ZIndex = 6
+			})
+			item.Icon = utility:RenderObject("ImageLabel", {
+				BackgroundTransparency = 1,
+				Image = icon or "",
+				ImageColor3 = Color3.fromRGB(150, 150, 150),
+				Parent = item.Button,
+				Position = UDim2.fromOffset(10, 8),
+				Size = UDim2.fromOffset(18, 18),
+				ZIndex = 7
+			})
+			table.insert(self.Items, item)
+			item.Button.MouseButton1Click:Connect(function()
+				self:Select(item)
+				if callback then callback(item) end
+			end)
+			if not self.Selected then self:Select(item) end
+			return item
+		end
+		return Category
+	end
+	--
 	function pages:CreateSection(Properties)
 		Properties = Properties or {}
 		--

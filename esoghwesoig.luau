@@ -951,10 +951,7 @@ function Library:CreateWindow(properties)
     function window:AddTab(name, icon)
         local page = raw_window:CreatePage({Icon = icon})
         page.Page.ClipsDescendants = true
-        page.Left.Position = UDim2.new(0, 0, 0, 34)
-        page.Left.Size = UDim2.new(0.5, -10, 1, -34)
-        page.Right.Position = UDim2.new(0.5, 10, 0, 34)
-        page.Right.Size = UDim2.new(0.5, -10, 1, -34)
+        local category_bar = page:CreateCategoryBar()
 
         local tab = {Name = name, Icon = icon, Raw = page, Subtabs = {}, Selected = nil}
         local subtab_icons = {
@@ -971,27 +968,11 @@ function Library:CreateWindow(properties)
             Diagnostics = Library.Icons.code,
             World = Library.Icons.pallet
         }
-        local subtab_bar = Instance.new("Frame")
-        subtab_bar.Name = "Subtabs"
-        subtab_bar.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
-        subtab_bar.BackgroundTransparency = 0
-        subtab_bar.BorderColor3 = Color3.fromRGB(40, 40, 40)
-        subtab_bar.BorderSizePixel = 1
-        subtab_bar.Size = UDim2.new(1, 0, 0, 28)
-        subtab_bar.Parent = page.Page
-        local subtab_layout = Instance.new("UIListLayout")
-        subtab_layout.FillDirection = Enum.FillDirection.Horizontal
-        subtab_layout.Padding = UDim.new(0, 4)
-        subtab_layout.Parent = subtab_bar
-
         local function select_subtab(selected)
             tab.Selected = selected
             for _, candidate in ipairs(tab.Subtabs) do
                 local active = candidate == selected
-                candidate.Button.BackgroundTransparency = 0
-                candidate.Button.BackgroundColor3 = active and Color3.fromRGB(45, 45, 45) or Color3.fromRGB(23, 23, 23)
-                candidate.Button.BorderColor3 = active and Color3.fromRGB(255, 120, 30) or Color3.fromRGB(40, 40, 40)
-                candidate.Label.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(145, 145, 145)
+                if active then category_bar:Select(candidate.CategoryItem) end
                 for _, section in ipairs(candidate.Sections) do
                     local holder = section.Holder
                     if holder and holder.Parent and holder.Parent.Parent then
@@ -1003,39 +984,10 @@ function Library:CreateWindow(properties)
 
         function tab:AddSubtab(subtab_name)
             local subtab = {Raw = page, Name = subtab_name, _groups = 0, Sections = {}}
-            local button = Instance.new("TextButton")
-            button.Name = subtab_name
-            button.AutoButtonColor = false
-            button.BackgroundColor3 = Color3.fromRGB(23, 23, 23)
-            button.BackgroundTransparency = 0
-            button.BorderColor3 = Color3.fromRGB(40, 40, 40)
-            button.BorderSizePixel = 1
-            button.Text = ""
-            button.Size = UDim2.fromOffset(math.max(84, #subtab_name * 6 + 38), 28)
-            button.Parent = subtab_bar
-            local icon = Instance.new("ImageLabel")
-            icon.Name = "Icon"
-            icon.BackgroundTransparency = 1
-            icon.Position = UDim2.fromOffset(8, 6)
-            icon.Size = UDim2.fromOffset(16, 16)
-            icon.Image = subtab_icons[subtab_name] or tab.Icon or ""
-            icon.ImageColor3 = Color3.fromRGB(205, 205, 205)
-            icon.Parent = button
-            local label = Instance.new("TextLabel")
-            label.Name = "Label"
-            label.BackgroundTransparency = 1
-            label.Position = UDim2.fromOffset(29, 0)
-            label.Size = UDim2.new(1, -33, 1, 0)
-            label.Font = Enum.Font.Code
-            label.Text = subtab_name
-            label.TextColor3 = Color3.fromRGB(145, 145, 145)
-            label.TextSize = 10
-            label.TextXAlignment = Enum.TextXAlignment.Left
-            label.Parent = button
-            subtab.Button = button
-            subtab.Label = label
+            subtab.CategoryItem = category_bar:Add(subtab_name, subtab_icons[subtab_name] or tab.Icon, function()
+                select_subtab(subtab)
+            end)
             table.insert(tab.Subtabs, subtab)
-            button.MouseButton1Click:Connect(function() select_subtab(subtab) end)
             if not tab.Selected then select_subtab(subtab) end
 
             function subtab:AddGroup(group_name, _, side, height)
