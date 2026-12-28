@@ -524,18 +524,15 @@ local Passed, Statement = pcall(function()
 		page.Right.Size = UDim2.new(0.5, -10, 1, -72)
 
 		local bar = utility:RenderObject("Frame", {
-			BackgroundColor3 = Color3.fromRGB(12, 12, 12),
+			BackgroundColor3 = Color3.fromRGB(17, 17, 17),
 			BackgroundTransparency = 0,
-			BorderColor3 = Color3.fromRGB(40, 40, 40),
+			BorderColor3 = Color3.fromRGB(30, 30, 30),
 			BorderSizePixel = 1,
 			Parent = page.Page,
 			Position = UDim2.fromOffset(0, 0),
 			Size = UDim2.new(1, 0, 0, 68),
 			ZIndex = 5
 		})
-		local bar_corner = Instance.new("UICorner")
-		bar_corner.CornerRadius = UDim.new(0, 4)
-		bar_corner.Parent = bar
 		utility:RenderObject("TextLabel", {
 			BackgroundTransparency = 1,
 			Parent = bar,
@@ -543,21 +540,21 @@ local Passed, Statement = pcall(function()
 			Size = UDim2.fromOffset(100, 16),
 			Font = "Code",
 			Text = "Category",
-			TextColor3 = Color3.fromRGB(180, 180, 180),
-			TextSize = 10,
+			TextColor3 = Color3.fromRGB(155, 155, 155),
+			TextSize = 9,
 			TextXAlignment = "Left",
 			ZIndex = 6
 		})
 		local holder = utility:RenderObject("Frame", {
 			BackgroundTransparency = 1,
 			Parent = bar,
-			Position = UDim2.fromOffset(8, 25),
-			Size = UDim2.new(1, -16, 0, 36),
+			Position = UDim2.fromOffset(12, 25),
+			Size = UDim2.new(1, -24, 0, 36),
 			ZIndex = 6
 		})
 		utility:RenderObject("UIListLayout", {
 			FillDirection = "Horizontal",
-			Padding = UDim.new(0, 5),
+			Padding = UDim.new(0, 10),
 			Parent = holder,
 			SortOrder = "LayoutOrder"
 		})
@@ -566,9 +563,9 @@ local Passed, Statement = pcall(function()
 			self.Selected = item
 			for _, candidate in ipairs(self.Items) do
 				local active = candidate == item
-				candidate.Button.BackgroundColor3 = active and Color3.fromRGB(45, 45, 45) or Color3.fromRGB(23, 23, 23)
-				candidate.Button.BorderColor3 = active and Color3.fromRGB(255, 120, 30) or Color3.fromRGB(40, 40, 40)
-				candidate.Icon.ImageColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 150, 150)
+				candidate.Button.BackgroundTransparency = 1
+				candidate.Button.BorderSizePixel = 0
+				candidate.Icon.ImageColor3 = active and Color3.fromRGB(235, 235, 235) or Color3.fromRGB(105, 105, 105)
 			end
 		end
 
@@ -576,25 +573,22 @@ local Passed, Statement = pcall(function()
 			local item = {Name = name}
 			item.Button = utility:RenderObject("TextButton", {
 				AutoButtonColor = false,
-				BackgroundColor3 = Color3.fromRGB(23, 23, 23),
-				BackgroundTransparency = 0,
-				BorderColor3 = Color3.fromRGB(40, 40, 40),
-				BorderSizePixel = 1,
+				BackgroundColor3 = Color3.fromRGB(17, 17, 17),
+				BackgroundTransparency = 1,
+				BorderColor3 = Color3.fromRGB(17, 17, 17),
+				BorderSizePixel = 0,
 				Parent = holder,
 				Size = UDim2.fromOffset(42, 34),
 				Text = "",
 				ZIndex = 6
 			})
-			local button_corner = Instance.new("UICorner")
-			button_corner.CornerRadius = UDim.new(0, 4)
-			button_corner.Parent = item.Button
 			item.Icon = utility:RenderObject("ImageLabel", {
 				BackgroundTransparency = 1,
 				Image = icon or "",
 				ImageColor3 = Color3.fromRGB(150, 150, 150),
 				Parent = item.Button,
-				Position = UDim2.fromOffset(10, 8),
-				Size = UDim2.fromOffset(18, 18),
+				Position = UDim2.fromOffset(9, 5),
+				Size = UDim2.fromOffset(24, 24),
 				ZIndex = 7
 			})
 			table.insert(self.Items, item)
