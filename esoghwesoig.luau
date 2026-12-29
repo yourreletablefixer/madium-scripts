@@ -459,23 +459,41 @@ local function LoadFile(file_name)
     assert(type(decoded) == "table", "configuration root must be a table")
     local incoming = decoded.Settings or decoded
     assert(type(incoming) == "table", "configuration settings are missing")
+    -- Updated: save every setting including new ones and ESP-dependent ones
     for key, value in pairs(incoming) do
-        if SilentAimSettings[key] ~= nil and type(value) == type(SilentAimSettings[key]) then
+        -- Always set the value to add new keys or update existing ones
+        -- Type check only if key already exists; allow new keys regardless of type
+        if SilentAimSettings[key] ~= nil then
+            -- Key exists: only update if types are compatible
+            local compatible = type(value) == type(SilentAimSettings[key])
+                or (typeof(value) == "Color3" and typeof(SilentAimSettings[key]) == "Color3")
+            if compatible then
+                SilentAimSettings[key] = value
+            end
+        else
+            -- New key: always add it (critical for ESP/dependency settings)
             SilentAimSettings[key] = value
         end
     end
-    merge_config_table(ConfigTargets.ESP, decoded.ESP)
-    merge_config_table(ConfigTargets.EventFeed, decoded.EventFeed)
-    merge_config_table(ConfigTargets.AutoErad, decoded.AutoErad)
+    -- Propagate EQR settings to SilentAimSettings (was only updating EQRStates before)
     if ConfigTargets.EQRStates and type(decoded.EQR) == "table" then
         for name, value in pairs(decoded.EQR) do
             if type(value) == "boolean" then
                 ConfigTargets.EQRStates[name] = value
+                -- Also update SilentAimSettings if a matching key exists
+                for skey, svalue in pairs(SilentAimSettings) do
+                    if skey:lower():find(name:lower()) or name:lower():find(skey:lower()) then
+                        SilentAimSettings[skey] = value
+                    end
+                end
                 local control = ConfigTargets.EQRControls and ConfigTargets.EQRControls[name]
                 if control and control.Set then control:Set(value) end
             end
         end
     end
+    merge_config_table(ConfigTargets.ESP, decoded.ESP)
+    merge_config_table(ConfigTargets.EventFeed, decoded.EventFeed)
+    merge_config_table(ConfigTargets.AutoErad, decoded.AutoErad)
 end
 
 local function getPositionOnScreen(Vector)
