@@ -184,7 +184,8 @@ local ConfigTargets = {
     EventFeed = nil,
     EQRStates = nil,
     EQRControls = nil,
-    AutoErad = nil
+    AutoErad = nil,
+    Keybinds = {}
 }
 
 local Camera = workspace.CurrentCamera
@@ -444,7 +445,7 @@ end
 
 
 -- functions
-local ConfigVersion = 3
+local ConfigVersion = 4
 local function normalize_config_name(file_name)
     assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
     file_name = file_name:gsub("%.lua$", "")
@@ -496,16 +497,55 @@ local function GetFiles()
     return out
 end
 
+local function snapshot_keybinds()
+    local snapshot = {}
+    for name, control in pairs(ConfigTargets.Keybinds or {}) do
+        if control and type(control.Get) == "function" then
+            local state = control:Get()
+            if type(state) == "table" and state[1] and state[2] then
+                snapshot[name] = {state[1], state[2]}
+            else
+                snapshot[name] = {}
+            end
+        end
+    end
+    return snapshot
+end
+
+local function restore_keybinds(incoming)
+    if type(incoming) ~= "table" then return end
+    for name, state in pairs(incoming) do
+        local control = ConfigTargets.Keybinds and ConfigTargets.Keybinds[name]
+        if control and type(control.Set) == "function" then
+            if type(state) == "table" and state[1] and state[2] then
+                control:Set({state[1], state[2]})
+            else
+                control:Set({})
+            end
+        end
+    end
+end
+
+local function snapshot_settings()
+    local snapshot = {}
+    for key, value in pairs(SilentAimSettings) do
+        -- ESP has its own top-level section and is kept there as the source of truth.
+        if key ~= "ESP" then snapshot[key] = value end
+    end
+    return snapshot
+end
+
 local function UpdateFile(file_name)
     local path = config_path(file_name)
     local payload = {
         Version = ConfigVersion,
         PlaceId = tostring(game.PlaceId),
-        Settings = SilentAimSettings,
-        ESP = ConfigTargets.ESP,
-        EventFeed = ConfigTargets.EventFeed,
-        EQR = ConfigTargets.EQRStates,
-        AutoErad = ConfigTargets.AutoErad
+        Settings = snapshot_settings(),
+        ESP = ConfigTargets.ESP or {},
+        EventFeed = ConfigTargets.EventFeed or {},
+        EQR = ConfigTargets.EQRStates or {},
+        AutoErad = ConfigTargets.AutoErad or {},
+        Keybinds = snapshot_keybinds()
     }
     writefile(path, "return " .. lua_serialize(payload) .. "\n")
     return path
@@ -548,6 +588,10 @@ local function LoadFile(file_name)
             SilentAimSettings[key] = value
         end
     end
+    -- Older files stored ESP inside Settings. Accept that format during migration.
+    if type(incoming.ESP) == "table" and type(decoded.ESP) ~= "table" then
+        merge_config_table(ConfigTargets.ESP, incoming.ESP)
+    end
     -- Propagate EQR settings to SilentAimSettings (was only updating EQRStates before)
     if ConfigTargets.EQRStates and type(decoded.EQR) == "table" then
         for name, value in pairs(decoded.EQR) do
@@ -567,6 +611,7 @@ local function LoadFile(file_name)
     merge_config_table(ConfigTargets.ESP, decoded.ESP)
     merge_config_table(ConfigTargets.EventFeed, decoded.EventFeed)
     merge_config_table(ConfigTargets.AutoErad, decoded.AutoErad)
+    restore_keybinds(decoded.Keybinds)
 end
 
 local function getPositionOnScreen(Vector)
@@ -1114,7 +1159,8 @@ function Library:CreateWindow(properties)
                         State = props.Default or props.Min or 0,
                         Min = props.Min or 0,
                         Max = props.Max or 100,
-                        Decimals = 10 ^ decimals,
+                        -- gamesenseui expects the slider step, not decimal-place count.
+                        Decimals = 1 / (10 ^ decimals),
                         Ending = props.Suffix or "",
                         Callback = props.Callback
                     })
@@ -1149,12 +1195,15 @@ function Library:CreateWindow(properties)
                 end
 
                 function group:AddKeybind(props)
-                    return section:CreateKeybind({
+                    local control = section:CreateKeybind({
                         Name = props.Name,
                         State = enum_key_state(props.Default),
                         Mode = props.Mode or "Toggle",
                         Callback = props.Callback
                     })
+                    local key = props.Flag or props.Name
+                    if key then ConfigTargets.Keybinds[key] = control end
+                    return control
                 end
 
                 function group:AddButton(props)
@@ -1359,6 +1408,19 @@ end})
 RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
     SilentAimSettings.RagePredictionAmount = value
 end})
+local rage_mouse_position = RageAim:AddCheckbox({Name = "Show Current Target Chams", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
+    if Toggles.MousePosition then Toggles.MousePosition.Value = value end
+    silent_target_highlight.Enabled = value
+    SilentAimSettings.RageShowSilentAimTarget = value
+end})
+Toggles.MousePosition = bind_control(Toggles, "MousePosition", rage_mouse_position, SilentAimSettings.RageShowSilentAimTarget)
+local rage_mouse_color = RageAim:AddColorPicker({Name = "Target Chams Color", Default = SilentAimSettings.RageTargetColor, Flag = "RageTargetColor", Callback = function(value)
+    if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end
+    silent_target_highlight.FillColor = value
+    silent_target_highlight.OutlineColor = value
+    SilentAimSettings.RageTargetColor = value
+end})
+Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
 
 local RageAntiAim = Rage:AddGroup("Anti-Aim", Library.Icons.ghost)
 local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = SilentAimSettings.RageAntiAimEnabled, Flag = "RageAntiAimEnabled", Callback = function(value)
@@ -1449,20 +1511,6 @@ RageVisuals:AddSlider({Name = "FOV Thickness", Min = 1, Max = 4, Default = Silen
     SilentAimSettings.RageFOVThickness = value
     fov_circle.Thickness = value
 end})
-local rage_mouse_position = RageVisuals:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
-    if Toggles.MousePosition then Toggles.MousePosition.Value = value end
-    silent_target_highlight.Enabled = value
-    SilentAimSettings.RageShowSilentAimTarget = value
-end})
-Toggles.MousePosition = bind_control(Toggles, "MousePosition", rage_mouse_position, SilentAimSettings.RageShowSilentAimTarget)
-local rage_mouse_color = RageVisuals:AddColorPicker({Name = "Target Chams Color", Default = SilentAimSettings.RageTargetColor, Flag = "RageTargetColor", Callback = function(value)
-    if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end
-    silent_target_highlight.FillColor = value
-    silent_target_highlight.OutlineColor = value
-    SilentAimSettings.RageTargetColor = value
-end})
-Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
-
 Window:AddCategory("Visuals")
 local VisualsTab = Window:AddTab("Visuals", Library.Icons.pallet)
 local Visuals = add_subtab(VisualsTab, "Aim Visuals")
@@ -2388,31 +2436,32 @@ resume(create(function()
             end
         end
 
-        if Toggles.MousePosition.Value and SilentAimSettings.RageEnabled then
-            local target_part = getClosestPlayer("Rage")
-            if target_part then
-                local target_character = target_part.Parent
-                if target_character and target_character:IsA("Model") then
-                    silent_target_highlight.Adornee = target_character
-                    silent_target_highlight.FillColor = SilentAimSettings.RageTargetColor
-                    silent_target_highlight.OutlineColor = SilentAimSettings.RageTargetColor
-                    silent_target_highlight.Enabled = true
-                else
-                    silent_target_highlight.Adornee = nil
-                    silent_target_highlight.Enabled = false
-                end
-            else
-                silent_target_highlight.Adornee = nil
-                silent_target_highlight.Enabled = false
+        local current_target_part
+        if Toggles.MousePosition and Toggles.MousePosition.Value then
+            if SilentAimSettings.RageEnabled then
+                current_target_part = getClosestPlayer("Rage")
+            elseif SilentAimSettings.LegitEnabled then
+                local activation = SilentAimSettings.LegitActivation
+                local active = activation == "Always"
+                    or (activation == "Right Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
+                    or (activation == "Left Mouse" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+                if active then current_target_part = getClosestPlayer("Legit") end
             end
+        end
+        local target_character = current_target_part and current_target_part.Parent
+        if target_character and target_character:IsA("Model") then
+            silent_target_highlight.Adornee = target_character
+            silent_target_highlight.FillColor = SilentAimSettings.RageTargetColor
+            silent_target_highlight.OutlineColor = SilentAimSettings.RageTargetColor
+            silent_target_highlight.Enabled = true
         else
             silent_target_highlight.Adornee = nil
             silent_target_highlight.Enabled = false
         end
         
-        if Toggles.Visible.Value and SilentAimSettings.RageEnabled then 
+        if Toggles.Visible and Toggles.Visible.Value and SilentAimSettings.RageEnabled then 
             fov_circle.Visible = Toggles.Visible.Value
-            fov_circle.Color = Options.Color.Value
+            if Options.Color then fov_circle.Color = Options.Color.Value end
             fov_circle.Position = getMousePosition()
         else
             fov_circle.Visible = false
