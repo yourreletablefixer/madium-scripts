@@ -9,10 +9,11 @@ end
 
 local SilentAimSettings = {
     Enabled = false,
-    
+
     ClassName = "daux.cc @hijohnruben",
     ToggleKey = "RightAlt",
 
+    -- Legit settings
     LegitEnabled = true,
     RageEnabled = false,
     LegitActivation = "Right Mouse",
@@ -23,6 +24,8 @@ local SilentAimSettings = {
     LegitTargetPart = "Head",
     LegitVisibleCheck = true,
     LegitTeamCheck = false,
+
+    -- Rage settings
     RageTargetPart = "Head",
     RageSilentAimMethod = "Raycast",
     RageVisibleCheck = false,
@@ -36,6 +39,8 @@ local SilentAimSettings = {
     RageAntiAimPitch = "None",
     RageAntiAimSpinSpeed = 10,
     RageAntiAimJitter = 45,
+
+    -- Trigger settings
     TriggerBotEnabled = false,
     TriggerBotDelay = 0,
     TriggerBotHitChance = 100,
@@ -46,8 +51,76 @@ local SilentAimSettings = {
     TriggerFOV = 35,
     TriggerTargetPart = "Head",
     TriggerVisibleCheck = true,
-    HitSoundEnabled = true,
-    HitSoundVolume = 0.65,
+
+    -- Visual/ESP settings (added from Neverlose)
+    -- ESP settings
+    ESP = {
+        Enabled = true,
+        Box = true,
+        BoxColor = Color3.fromRGB(0, 86, 170),
+        Tracer = false,
+        TracerColor = Color3.fromRGB(0, 170, 255),
+        Name = true,
+        NameColor = Color3.fromRGB(255, 255, 255),
+        Distance = true,
+        DistanceColor = Color3.fromRGB(200, 200, 200),
+        Skeleton = false,
+        SkeletonColor = Color3.fromRGB(255, 255, 255),
+        HealthText = true,
+        HealthTextColor = Color3.fromRGB(255, 255, 255),
+        TeamCheck = false,
+        VisibleCheck = true,
+        -- Chams settings
+        Chams = true,
+        ChamsColor = Color3.fromRGB(0, 170, 128),
+        ChamsMaterial = "Neon",
+        ChamsTransparency = 0.5,
+        -- World settings
+        WorldFogEnabled = false,
+        WorldFogStart = 100,
+        WorldFogEnd = 1000,
+        WorldAtmosphereEnabled = false,
+        WorldAtmosphereDensity = 0.25,
+        WorldAtmosphereHaze = 0,
+        WorldAtmosphereGlare = 0,
+        WorldBrightness = 2,
+        WorldClockTime = 14,
+        WorldAmbient = 1,
+        WorldSaturation = 0.15,
+        WorldContrast = 0.1,
+        WorldExposure = 1,
+        WorldColorCorrectionEnabled = false,
+        WorldTintR = 1,
+        WorldTintG = 1,
+        WorldTintB = 1,
+        -- Crosshair settings
+        CrosshairEnabled = true,
+        CrosshairColor = Color3.fromRGB(255, 255, 255),
+        CrosshairSize = 6,
+        CrosshairGap = 4,
+        CrosshairThickness = 1,
+        CrosshairDotEnabled = false,
+        CrosshairDotRadius = 2,
+        -- FOV settings
+        FOVEnabled = true,
+        FOVValue = 90,
+        LegitFOV = 90,
+        FOVVisible = false,
+        FOVColor = Color3.fromRGB(54, 57, 241),
+        FOVThickness = 1,
+        -- Hitmarker settings
+        HitmarkerEnabled = true,
+        HitmarkerColor = Color3.fromRGB(255, 255, 255),
+        HitmarkerSize = 8,
+        HitmarkerDuration = 0.18,
+        HitmarkerType = "Lines",
+        -- World effects
+        FullBrightEnabled = false,
+        WorldBrightness = 2,
+    },
+
+    -- Keybind
+    ToggleKey = "RightAlt",
     FovEnabled = false,
     FovValue = 90,
     FullBrightEnabled = false,
