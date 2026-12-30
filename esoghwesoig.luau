@@ -1472,6 +1472,19 @@ local rage_mouse_color = RageAim:AddColorPicker({Name = "Mouse Visualize Color",
 end})
 Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
 
+local automatic_fire = RageAim:AddCheckbox({Name = "Automatic Fire", Description = "Automatically requests a shot while a Rage target is selected.", Default = SilentAimSettings.AutomaticFireEnabled, Flag = "AutomaticFireEnabled", Callback = function(value)
+    SilentAimSettings.AutomaticFireEnabled = value == true
+end})
+Toggles.AutomaticFireEnabled = bind_control(Toggles, "AutomaticFireEnabled", automatic_fire, SilentAimSettings.AutomaticFireEnabled)
+local automatic_fire_rate = RageAim:AddSlider({Name = "Automatic Fire Rate", Description = "Seconds between automatic-fire requests.", Min = 0.01, Max = 1, Default = SilentAimSettings.AutomaticFireRate, Decimals = 2, Flag = "AutomaticFireRate", Callback = function(value)
+    SilentAimSettings.AutomaticFireRate = math.max(0.01, value)
+end})
+Options.AutomaticFireRate = bind_control(Options, "AutomaticFireRate", automatic_fire_rate, SilentAimSettings.AutomaticFireRate)
+local automatic_fire_stop = RageAim:AddCheckbox({Name = "Stop On Target Change", Description = "Pause automatic fire for one frame when the selected player changes.", Default = SilentAimSettings.AutomaticFireStopOnTargetChange, Flag = "AutomaticFireStopOnTargetChange", Callback = function(value)
+    SilentAimSettings.AutomaticFireStopOnTargetChange = value == true
+end})
+Toggles.AutomaticFireStopOnTargetChange = bind_control(Toggles, "AutomaticFireStopOnTargetChange", automatic_fire_stop, SilentAimSettings.AutomaticFireStopOnTargetChange)
+
 local RageAntiAim = Rage:AddGroup("Anti-Aim", Library.Icons.ghost)
 local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = SilentAimSettings.RageAntiAimEnabled, Flag = "RageAntiAimEnabled", Callback = function(value)
     SilentAimSettings.RageAntiAimEnabled = value
@@ -1688,6 +1701,9 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Options.TriggerMaxDistance then Options.TriggerMaxDistance:SetValue(SilentAimSettings.TriggerMaxDistance) end
         if Options.TriggerFOV then Options.TriggerFOV:SetValue(SilentAimSettings.TriggerFOV) end
         if Options.HitSoundVolume then Options.HitSoundVolume:SetValue(SilentAimSettings.HitSoundVolume) end
+        if Toggles.AutomaticFireEnabled then Toggles.AutomaticFireEnabled:SetValue(SilentAimSettings.AutomaticFireEnabled) end
+        if Options.AutomaticFireRate then Options.AutomaticFireRate:SetValue(SilentAimSettings.AutomaticFireRate) end
+        if Toggles.AutomaticFireStopOnTargetChange then Toggles.AutomaticFireStopOnTargetChange:SetValue(SilentAimSettings.AutomaticFireStopOnTargetChange) end
         if Toggles.TriggerVisibleCheck then Toggles.TriggerVisibleCheck:SetValue(SilentAimSettings.TriggerVisibleCheck) end
         if Toggles.HitSoundEnabled then Toggles.HitSoundEnabled:SetValue(SilentAimSettings.HitSoundEnabled) end
         if Options.LookCollideDistance then Options.LookCollideDistance:SetValue(SilentAimSettings.LookCollideDistance) end
