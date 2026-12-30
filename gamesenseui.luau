@@ -956,7 +956,8 @@ local Passed, Statement = pcall(function()
 					BorderSizePixel = 0,
 					Parent = Content_Holder,
 					Size = UDim2.new(1, 0, 1, 0),
-					Text = ""
+					Text = "",
+					ZIndex = 4
 				})
 				-- //
 				local Holder_Outline_Frame = utility:RenderObject("Frame", {
