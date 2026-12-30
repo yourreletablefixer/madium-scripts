@@ -1334,6 +1334,7 @@ end
 local legit_enabled
 local rage_enabled
 local WallbangCache = {}
+local WallbangResolving = false
 
 local function set_aim_enabled(mode, value)
     value = value == true
@@ -2725,7 +2726,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local self = Arguments[1]
     local chance = CalculateChance(SilentAimSettings.RageHitChance)
     local RageActive = rage_silent_aim_active()
-    if RageActive and self == workspace and not checkcaller() and chance == true then
+    if RageActive and self == workspace and not checkcaller() and chance == true and not WallbangResolving then
         local SelectedMethod = SilentAimSettings.RageSilentAimMethod
         if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
@@ -2735,7 +2736,10 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
                     local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
                     local mode = SilentAimSettings.WallbangMode
                     if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") then
-                        local blockers = get_wallbang_blockers(A_Ray.Origin, predicted, HitPart.Parent)
+                        WallbangResolving = true
+                        local blockers_ok, blockers = pcall(get_wallbang_blockers, A_Ray.Origin, predicted, HitPart.Parent)
+                        WallbangResolving = false
+                        if not blockers_ok then blockers = nil end
                         if blockers and #blockers > 0 then
                             Arguments[3] = clone_ignore_list(Arguments[3], blockers)
                         end
@@ -2753,7 +2757,10 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
                     local mode = SilentAimSettings.WallbangMode
                     local params = Arguments[4]
                     if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") and typeof(params) == "RaycastParams" then
-                        local blockers = get_wallbang_blockers(A_Origin, predicted, HitPart.Parent)
+                        WallbangResolving = true
+                        local blockers_ok, blockers = pcall(get_wallbang_blockers, A_Origin, predicted, HitPart.Parent)
+                        WallbangResolving = false
+                        if not blockers_ok then blockers = nil end
                         if blockers and #blockers > 0 then
                             local cloned = RaycastParams.new()
                             cloned.FilterType = Enum.RaycastFilterType.Exclude
