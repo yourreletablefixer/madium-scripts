@@ -34,12 +34,6 @@ local SilentAimSettings = {
     RageFOV = 360,
     RagePrediction = false,
     RagePredictionAmount = 0.165,
-    RageAntiAimEnabled = false,
-    RageAntiAimYaw = "Backward",
-    RageAntiAimPitch = "None",
-    RageAntiAimSpinSpeed = 10,
-    RageAntiAimJitter = 45,
-
     -- Trigger settings
     TriggerBotEnabled = false,
     TriggerBotDelay = 0,
@@ -928,19 +922,27 @@ local function getMousePosition()
     return GetMouseLocation(UserInputService)
 end
 
+local RageAntiAimSettings = {
+    Enabled = false,
+    Yaw = "Backward",
+    Pitch = "None",
+    SpinSpeed = 10,
+    Jitter = 45,
+}
+
 local function applyAntiAim()
-    if not SilentAimSettings.RageEnabled or not SilentAimSettings.RageAntiAimEnabled then return end
+    if not SilentAimSettings.RageEnabled or not RageAntiAimSettings.Enabled then return end
     local character = LocalPlayer.Character
     local root = character and FindFirstChild(character, "HumanoidRootPart")
     if not root or not root:IsA("BasePart") then return end
 
-    local yaw_mode = SilentAimSettings.RageAntiAimYaw
+    local yaw_mode = RageAntiAimSettings.Yaw
     local yaw = math.rad(180)
     if yaw_mode == "Spin" then
-        yaw = math.rad((tick() * SilentAimSettings.RageAntiAimSpinSpeed * 36) % 360)
+        yaw = math.rad((tick() * RageAntiAimSettings.SpinSpeed * 36) % 360)
     elseif yaw_mode == "Jitter" then
         local direction = math.floor(tick() * 20) % 2 == 0 and 1 or -1
-        yaw = math.rad(180 + direction * SilentAimSettings.RageAntiAimJitter)
+        yaw = math.rad(180 + direction * RageAntiAimSettings.Jitter)
     elseif yaw_mode == "Left" then
         yaw = math.rad(-90)
     elseif yaw_mode == "Right" then
@@ -948,9 +950,9 @@ local function applyAntiAim()
     end
 
     local pitch = 0
-    if SilentAimSettings.RageAntiAimPitch == "Up" then
+    if RageAntiAimSettings.Pitch == "Up" then
         pitch = math.rad(-45)
-    elseif SilentAimSettings.RageAntiAimPitch == "Down" then
+    elseif RageAntiAimSettings.Pitch == "Down" then
         pitch = math.rad(45)
     end
     root.CFrame = CFrame.new(root.Position) * CFrame.Angles(pitch, yaw, 0)
@@ -976,15 +978,36 @@ local function IsPlayerVisible(Player, mode)
     return ((ObscuringObjects == 0 and true) or (ObscuringObjects > 0 and false))
 end
 
+-- Rage remains ray-based.  These helpers only decide when the existing hook may
+-- redirect a ray and keep one stable Player target when sticky aim is enabled.
+local RageCurrentTargetPlayer
+local RageCurrentTargetPart
+
+local function rage_silent_aim_active()
+    return SilentAimSettings.RageEnabled == true
+end
+
 local function getClosestPlayer(mode)
     mode = mode or "Legit"
     local IsRage = mode == "Rage"
-    local TargetPartName = IsRage and SilentAimSettings.RageTargetPart or SilentAimSettings.LegitTargetPart
-    local TeamCheck = IsRage and SilentAimSettings.RageTeamCheck or SilentAimSettings.LegitTeamCheck
-    local VisibleCheck = IsRage and SilentAimSettings.RageVisibleCheck or SilentAimSettings.LegitVisibleCheck
-    local FOVRadius = IsRage and SilentAimSettings.RageFOV or SilentAimSettings.LegitFOV
+    local TargetPartName
+    local TeamCheck
+    local VisibleCheck
+    local FOVRadius
+    if IsRage then
+        TargetPartName = SilentAimSettings.RageTargetPart
+        TeamCheck = SilentAimSettings.RageTeamCheck
+        VisibleCheck = SilentAimSettings.RageVisibleCheck
+        FOVRadius = SilentAimSettings.RageFOV
+    else
+        TargetPartName = SilentAimSettings.LegitTargetPart
+        TeamCheck = SilentAimSettings.LegitTeamCheck
+        VisibleCheck = SilentAimSettings.LegitVisibleCheck
+        FOVRadius = SilentAimSettings.LegitFOV
+    end
     if not TargetPartName then return end
     local Closest
+    local ClosestPlayer
     local DistanceToMouse
     for _, Player in next, GetPlayers(Players) do
         if Player == LocalPlayer then continue end
@@ -1010,9 +1033,14 @@ local function getClosestPlayer(mode)
             local target_part = FindFirstChild(Character, selected_name)
             if target_part then
                 Closest = target_part
+                ClosestPlayer = Player
                 DistanceToMouse = Distance
             end
         end
+    end
+    if IsRage then
+        RageCurrentTargetPlayer = ClosestPlayer
+        RageCurrentTargetPart = Closest
     end
     return Closest
 end
@@ -1477,21 +1505,21 @@ end})
 Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
 
 local RageAntiAim = Rage:AddGroup("Anti-Aim", Library.Icons.ghost)
-local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = SilentAimSettings.RageAntiAimEnabled, Flag = "RageAntiAimEnabled", Callback = function(value)
-    SilentAimSettings.RageAntiAimEnabled = value
+local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = RageAntiAimSettings.Enabled, Flag = "RageAntiAimEnabled", Callback = function(value)
+    RageAntiAimSettings.Enabled = value
 end})
-Toggles.RageAntiAimEnabled = bind_control(Toggles, "RageAntiAimEnabled", rage_anti_aim, SilentAimSettings.RageAntiAimEnabled)
-RageAntiAim:AddDropdown({Name = "Yaw", Items = {"Backward", "Spin", "Jitter", "Left", "Right"}, Default = SilentAimSettings.RageAntiAimYaw, Flag = "RageAntiAimYaw", Callback = function(value)
-    SilentAimSettings.RageAntiAimYaw = value
+Toggles.RageAntiAimEnabled = bind_control(Toggles, "RageAntiAimEnabled", rage_anti_aim, RageAntiAimSettings.Enabled)
+RageAntiAim:AddDropdown({Name = "Yaw", Items = {"Backward", "Spin", "Jitter", "Left", "Right"}, Default = RageAntiAimSettings.Yaw, Flag = "RageAntiAimYaw", Callback = function(value)
+    RageAntiAimSettings.Yaw = value
 end})
-RageAntiAim:AddDropdown({Name = "Pitch", Items = {"None", "Up", "Down"}, Default = SilentAimSettings.RageAntiAimPitch, Flag = "RageAntiAimPitch", Callback = function(value)
-    SilentAimSettings.RageAntiAimPitch = value
+RageAntiAim:AddDropdown({Name = "Pitch", Items = {"None", "Up", "Down"}, Default = RageAntiAimSettings.Pitch, Flag = "RageAntiAimPitch", Callback = function(value)
+    RageAntiAimSettings.Pitch = value
 end})
-RageAntiAim:AddSlider({Name = "Spin Speed", Min = 1, Max = 30, Default = SilentAimSettings.RageAntiAimSpinSpeed, Rounding = 0, Flag = "RageAntiAimSpinSpeed", Callback = function(value)
-    SilentAimSettings.RageAntiAimSpinSpeed = value
+RageAntiAim:AddSlider({Name = "Spin Speed", Min = 1, Max = 30, Default = RageAntiAimSettings.SpinSpeed, Rounding = 0, Flag = "RageAntiAimSpinSpeed", Callback = function(value)
+    RageAntiAimSettings.SpinSpeed = value
 end})
-RageAntiAim:AddSlider({Name = "Jitter", Min = 0, Max = 180, Default = SilentAimSettings.RageAntiAimJitter, Rounding = 0, Flag = "RageAntiAimJitter", Callback = function(value)
-    SilentAimSettings.RageAntiAimJitter = value
+RageAntiAim:AddSlider({Name = "Jitter", Min = 0, Max = 180, Default = RageAntiAimSettings.Jitter, Rounding = 0, Flag = "RageAntiAimJitter", Callback = function(value)
+    RageAntiAimSettings.Jitter = value
 end})
 
 local RageEnvironment = Rage:AddGroup("Environment Manipulation", Library.Icons.ghost)
@@ -1761,6 +1789,11 @@ local function load_eqr_core()
         local activeBinds = activeBinds or {}
     ]]
     local core = prefix .. "\n" .. source:sub(core_start, ui_start - 1)
+    -- This place's live weapon client uses Events.ZFKLF_H (single underscore).
+    -- Keep the source compatible with older EQR files that used the doubled name.
+    if game.PlaceId == 112677250267632 then
+        core = core:gsub("ZFKLF__H", "ZFKLF_H")
+    end
     -- Export EQR feature entry points into the shared runtime environment.
     core = core:gsub("local function ([_%a][_%w]*)", "function %1")
     local chunk, compile_error = loadstring(core)
@@ -2478,7 +2511,7 @@ resume(create(function()
 
         -- Automatic fire uses the owning Player as its stable target identity,
         -- not the target part (which can change with hitbox selection/respawn).
-        if SilentAimSettings.AutomaticFireEnabled and SilentAimSettings.RageEnabled and has_equipped_weapon() then
+        if SilentAimSettings.AutomaticFireEnabled and rage_silent_aim_active() and has_equipped_weapon() then
             local target_part = getClosestPlayer("Rage")
             local current_target = target_part and getPlayerForInstance(target_part) or nil
 
@@ -2541,7 +2574,7 @@ resume(create(function()
 
         local current_target_part
         if Toggles.MousePosition and Toggles.MousePosition.Value then
-            if SilentAimSettings.RageEnabled then
+            if rage_silent_aim_active() then
                 current_target_part = getClosestPlayer("Rage")
             elseif SilentAimSettings.LegitEnabled then
                 local activation = SilentAimSettings.LegitActivation
@@ -2565,7 +2598,8 @@ resume(create(function()
             silent_target_highlight.Enabled = false
         end
         
-        if Toggles.Visible and Toggles.Visible.Value and SilentAimSettings.RageEnabled then 
+        local show_rage_fov = SilentAimSettings.RageFOVVisible
+        if Toggles.Visible and Toggles.Visible.Value and rage_silent_aim_active() and show_rage_fov then
             fov_circle.Visible = Toggles.Visible.Value
             if Options.Color then fov_circle.Color = Options.Color.Value end
             fov_circle.Position = getMousePosition()
@@ -2582,7 +2616,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local Arguments = {...}
     local self = Arguments[1]
     local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local RageActive = SilentAimSettings.RageEnabled
+    local RageActive = rage_silent_aim_active()
     if RageActive and self == workspace and not checkcaller() and chance == true then
         local SelectedMethod = SilentAimSettings.RageSilentAimMethod
         if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
@@ -2644,7 +2678,7 @@ local oldIndex = nil
 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
     if self == Mouse
         and not checkcaller()
-        and SilentAimSettings.RageEnabled
+        and rage_silent_aim_active()
         and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
         and getClosestPlayer("Rage")
     then
