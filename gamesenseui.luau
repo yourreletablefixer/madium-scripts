@@ -80,7 +80,7 @@ local Passed, Statement = pcall(function()
 			Pages = {},
 			Accent = Color3.fromRGB(255, 120, 30), -- Color3.fromRGB(136, 180, 57) -- Change if wanted
 			Enabled = true,
-			Key = Enum.KeyCode.Z -- Change if wanted
+			Key = Enum.KeyCode.Insert -- Change if wanted
 		}
 		--
 		do
@@ -321,7 +321,7 @@ local Passed, Statement = pcall(function()
 						Window.Enabled = not Window.Enabled
 						--
 						Window:Fade(Window.Enabled)
-					elseif Input.KeyCode and Input.KeyCode == Enum.KeyCode.X then
+					elseif Input.KeyCode and Input.KeyCode == Enum.KeyCode.End then
 						Window:Unload()
 					end
 				end)
