@@ -52,7 +52,6 @@ local SilentAimSettings = {
     TriggerTargetPart = "Head",
     TriggerVisibleCheck = true,
         -- Triggerbot remote event settings
-        TriggerFireRemote = true,           -- Fire GNX_U remote when triggerbot activates
         TriggerFireOnce = true,             -- Only fire once per target change
         TriggerRequireVisible = true,       -- Only fire if target is visible
         TriggerRequireTeamCheck = false,    -- Only fire if target passes team check
@@ -60,7 +59,7 @@ local SilentAimSettings = {
         -- Automatic fire settings
         AutomaticFireEnabled = false,       -- Enable automatic fire
         AutomaticFireStopOnTargetChange = true, -- Stop firing when target changes
-        AutomaticFireRate = 0.1,            -- Fire rate in seconds
+        AutomaticFireRate = 0.12,           -- Crim weapon input interval in seconds
 
     -- Visual/ESP settings (added from Neverlose)
     -- ESP settings
@@ -319,30 +318,19 @@ silent_target_highlight.OutlineTransparency = 0
 silent_target_highlight.Enabled = false
 silent_target_highlight.Parent = workspace
 
--- GNX_U Remote Event lookup. Never create a client-only replacement:
--- only a server-created RemoteEvent can receive a meaningful FireServer call.
-local GNX_Remote = nil
-local function get_GNX_Remote()
-    if GNX_Remote and GNX_Remote.Parent and GNX_Remote:IsA("RemoteEvent") then
-        return GNX_Remote
+-- Crim place profile:
+-- ReplicatedStorage.Events.GNX_U is used by the game's Gun client for weapon-state
+-- messages (Inspect, FireModeSwitch, ReloadEnd, etc.), not as a generic shoot remote.
+-- Shots are started through the equipped Tool's normal client input path.
+local function has_equipped_weapon()
+    local character = LocalPlayer and LocalPlayer.Character
+    if not character then return false end
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") then
+            return true
+        end
     end
-
-    GNX_Remote = nil
-    local replicated_storage = game:GetService("ReplicatedStorage")
-    local candidate = replicated_storage:FindFirstChild("GNX_U", true)
-    if candidate and candidate:IsA("RemoteEvent") then
-        GNX_Remote = candidate
-    end
-    return GNX_Remote
-end
-
-local function fire_GNX_Remote()
-    local remote = get_GNX_Remote()
-    if not remote then return false end
-    local ok = pcall(function()
-        remote:FireServer()
-    end)
-    return ok
+    return false
 end
 
 -- Automatic fire state tracking
@@ -804,11 +792,9 @@ end
 local function getPlayerForInstance(instance)
     local current = instance
     while current and current ~= workspace do
-        for _, player in ipairs(GetPlayers(Players)) do
-            local character = player.Character
-            if character and (current == character or current:IsDescendantOf(character)) then
-                return player
-            end
+        if current:IsA("Model") then
+            local player = Players:GetPlayerFromCharacter(current)
+            if player then return player end
         end
         current = current.Parent
     end
@@ -1036,12 +1022,12 @@ local function getTriggerTarget()
     local closest_player, closest_part, closest_distance
     local target_name = SilentAimSettings.TriggerTargetPart or "Head"
     for _, player in ipairs(GetPlayers(Players)) do
-        if player ~= LocalPlayer and (not SilentAimSettings.LegitTeamCheck or player.Team ~= LocalPlayer.Team) then
+        if player ~= LocalPlayer and (not SilentAimSettings.TriggerRequireTeamCheck or player.Team ~= LocalPlayer.Team) then
             local character = player.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             local root = character and character:FindFirstChild("HumanoidRootPart")
             local part = character and (character:FindFirstChild(target_name) or root)
-            if humanoid and humanoid.Health > 0 and root and part then
+            if humanoid and (not SilentAimSettings.TriggerRequireHealth or humanoid.Health > 0) and root and part then
                 local screen, on_screen = Camera:WorldToViewportPoint(part.Position)
                 local screen_position = Vector2.new(screen.X, screen.Y)
                 local distance = (screen_position - mouse_position).Magnitude
@@ -1457,6 +1443,24 @@ end})
 RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
     SilentAimSettings.RagePredictionAmount = value
 end})
+local CrimWeaponGroup = Rage:AddGroup("Crim Weapon Controls", Library.Icons.crosshairs)
+CrimWeaponGroup:AddLabel("Uses the game's equipped Tool input; no fake GNX_U fire calls.")
+local automatic_fire_toggle = CrimWeaponGroup:AddCheckbox({Name = "Automatic Fire", Default = SilentAimSettings.AutomaticFireEnabled, Flag = "AutomaticFireEnabled", Callback = function(value)
+    SilentAimSettings.AutomaticFireEnabled = value
+    if not value then
+        last_automatic_target = nil
+        automatic_fire_active = false
+    end
+end})
+Toggles.AutomaticFireEnabled = bind_control(Toggles, "AutomaticFireEnabled", automatic_fire_toggle, SilentAimSettings.AutomaticFireEnabled)
+local automatic_fire_rate = CrimWeaponGroup:AddSlider({Name = "Automatic Fire Interval (s)", Min = 0.05, Max = 1.5, Default = SilentAimSettings.AutomaticFireRate, Decimals = 2, Flag = "AutomaticFireRate", Callback = function(value)
+    SilentAimSettings.AutomaticFireRate = value
+end})
+Options.AutomaticFireRate = bind_control(Options, "AutomaticFireRate", automatic_fire_rate, SilentAimSettings.AutomaticFireRate)
+local automatic_fire_stop = CrimWeaponGroup:AddCheckbox({Name = "Pause on Target Change", Default = SilentAimSettings.AutomaticFireStopOnTargetChange, Flag = "AutomaticFireStopOnTargetChange", Callback = function(value)
+    SilentAimSettings.AutomaticFireStopOnTargetChange = value
+end})
+Toggles.AutomaticFireStopOnTargetChange = bind_control(Toggles, "AutomaticFireStopOnTargetChange", automatic_fire_stop, SilentAimSettings.AutomaticFireStopOnTargetChange)
 local rage_mouse_position = RageAim:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
     if Toggles.MousePosition then Toggles.MousePosition.Value = value end
     target_chams_only = value == true
@@ -1471,19 +1475,6 @@ local rage_mouse_color = RageAim:AddColorPicker({Name = "Mouse Visualize Color",
     SilentAimSettings.RageTargetColor = value
 end})
 Options.MouseVisualizeColor = bind_control(Options, "MouseVisualizeColor", rage_mouse_color, SilentAimSettings.RageTargetColor)
-
-local automatic_fire = RageAim:AddCheckbox({Name = "Automatic Fire", Description = "Automatically requests a shot while a Rage target is selected.", Default = SilentAimSettings.AutomaticFireEnabled, Flag = "AutomaticFireEnabled", Callback = function(value)
-    SilentAimSettings.AutomaticFireEnabled = value == true
-end})
-Toggles.AutomaticFireEnabled = bind_control(Toggles, "AutomaticFireEnabled", automatic_fire, SilentAimSettings.AutomaticFireEnabled)
-local automatic_fire_rate = RageAim:AddSlider({Name = "Automatic Fire Rate", Description = "Seconds between automatic-fire requests.", Min = 0.01, Max = 1, Default = SilentAimSettings.AutomaticFireRate, Decimals = 2, Flag = "AutomaticFireRate", Callback = function(value)
-    SilentAimSettings.AutomaticFireRate = math.max(0.01, value)
-end})
-Options.AutomaticFireRate = bind_control(Options, "AutomaticFireRate", automatic_fire_rate, SilentAimSettings.AutomaticFireRate)
-local automatic_fire_stop = RageAim:AddCheckbox({Name = "Stop On Target Change", Description = "Pause automatic fire for one frame when the selected player changes.", Default = SilentAimSettings.AutomaticFireStopOnTargetChange, Flag = "AutomaticFireStopOnTargetChange", Callback = function(value)
-    SilentAimSettings.AutomaticFireStopOnTargetChange = value == true
-end})
-Toggles.AutomaticFireStopOnTargetChange = bind_control(Toggles, "AutomaticFireStopOnTargetChange", automatic_fire_stop, SilentAimSettings.AutomaticFireStopOnTargetChange)
 
 local RageAntiAim = Rage:AddGroup("Anti-Aim", Library.Icons.ghost)
 local rage_anti_aim = RageAntiAim:AddCheckbox({Name = "Enable Anti-Aim", Description = "Applies a local yaw/pitch desync while Rage is active.", Default = SilentAimSettings.RageAntiAimEnabled, Flag = "RageAntiAimEnabled", Callback = function(value)
@@ -1678,6 +1669,9 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
+        if Toggles.AutomaticFireEnabled then Toggles.AutomaticFireEnabled:SetValue(SilentAimSettings.AutomaticFireEnabled) end
+        if Toggles.AutomaticFireStopOnTargetChange then Toggles.AutomaticFireStopOnTargetChange:SetValue(SilentAimSettings.AutomaticFireStopOnTargetChange) end
+        if Options.AutomaticFireRate then Options.AutomaticFireRate:SetValue(SilentAimSettings.AutomaticFireRate) end
         if Toggles.TriggerFreezeEnabled then Toggles.TriggerFreezeEnabled:SetValue(SilentAimSettings.TriggerFreezeEnabled) end
         if Toggles.LookCollideEnabled then Toggles.LookCollideEnabled:SetValue(SilentAimSettings.LookCollideEnabled) end
         if Toggles.RageOffsetEnabled then Toggles.RageOffsetEnabled:SetValue(SilentAimSettings.RageOffsetEnabled) end
@@ -1701,9 +1695,6 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Options.TriggerMaxDistance then Options.TriggerMaxDistance:SetValue(SilentAimSettings.TriggerMaxDistance) end
         if Options.TriggerFOV then Options.TriggerFOV:SetValue(SilentAimSettings.TriggerFOV) end
         if Options.HitSoundVolume then Options.HitSoundVolume:SetValue(SilentAimSettings.HitSoundVolume) end
-        if Toggles.AutomaticFireEnabled then Toggles.AutomaticFireEnabled:SetValue(SilentAimSettings.AutomaticFireEnabled) end
-        if Options.AutomaticFireRate then Options.AutomaticFireRate:SetValue(SilentAimSettings.AutomaticFireRate) end
-        if Toggles.AutomaticFireStopOnTargetChange then Toggles.AutomaticFireStopOnTargetChange:SetValue(SilentAimSettings.AutomaticFireStopOnTargetChange) end
         if Toggles.TriggerVisibleCheck then Toggles.TriggerVisibleCheck:SetValue(SilentAimSettings.TriggerVisibleCheck) end
         if Toggles.HitSoundEnabled then Toggles.HitSoundEnabled:SetValue(SilentAimSettings.HitSoundEnabled) end
         if Options.LookCollideDistance then Options.LookCollideDistance:SetValue(SilentAimSettings.LookCollideDistance) end
@@ -2459,7 +2450,8 @@ resume(create(function()
                 -- Validate the current character and Humanoid before reading health.
                 local character = trigger_player.Character
                 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                local conditions_met = humanoid ~= nil and humanoid.Health > 0
+                local conditions_met = humanoid ~= nil
+                    and (not SilentAimSettings.TriggerRequireHealth or humanoid.Health > 0)
                 if conditions_met and SilentAimSettings.TriggerRequireVisible then
                     conditions_met = IsPlayerVisible(trigger_player, "Legit")
                 end
@@ -2479,9 +2471,6 @@ resume(create(function()
                         LastTriggeredAt = now
                         LastTriggerTime = now
                         last_trigger_target = trigger_player
-                        if SilentAimSettings.TriggerFireRemote then
-                            fire_GNX_Remote()
-                        end
                     end
                 end
             end
@@ -2489,7 +2478,7 @@ resume(create(function()
 
         -- Automatic fire uses the owning Player as its stable target identity,
         -- not the target part (which can change with hitbox selection/respawn).
-        if SilentAimSettings.AutomaticFireEnabled then
+        if SilentAimSettings.AutomaticFireEnabled and SilentAimSettings.RageEnabled and has_equipped_weapon() then
             local target_part = getClosestPlayer("Rage")
             local current_target = target_part and getPlayerForInstance(target_part) or nil
 
@@ -2506,7 +2495,7 @@ resume(create(function()
                 local fire_rate = math.max(0.01, tonumber(SilentAimSettings.AutomaticFireRate) or 0.1)
                 local fire_now = tick()
                 if (fire_now - last_automatic_fire_time) >= fire_rate then
-                    if fire_GNX_Remote() then
+                    if pressMouseOne() then
                         last_automatic_fire_time = fire_now
                     end
                 end
