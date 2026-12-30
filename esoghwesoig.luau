@@ -1333,6 +1333,7 @@ end
 
 local legit_enabled
 local rage_enabled
+local WallbangCache = {}
 
 local function set_aim_enabled(mode, value)
     value = value == true
@@ -2624,8 +2625,6 @@ resume(create(function()
         end
     end)
 end))
-
-local WallbangCache = {}
 
 local function is_player_descendant(instance)
     if not instance then return false end
