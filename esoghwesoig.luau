@@ -34,6 +34,12 @@ local SilentAimSettings = {
     RageFOV = 360,
     RagePrediction = false,
     RagePredictionAmount = 0.165,
+    WallbangEnabled = false,
+    WallbangMode = "Hybrid", -- "FilterIgnore" | "DirectionOnly" | "Hybrid"
+    WallbangMaxWallThickness = 4,
+    WallbangMaxSteps = 4,
+    WallbangCacheTTL = 0.25,
+    WallbangRespectTeamCheck = true,
     -- Trigger settings
     TriggerBotEnabled = false,
     TriggerBotDelay = 0,
@@ -1471,6 +1477,16 @@ end})
 RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
     SilentAimSettings.RagePredictionAmount = value
 end})
+RageAim:AddCheckbox({Name = "Experimental Wallbang", Default = SilentAimSettings.WallbangEnabled, Flag = "WallbangEnabled", Callback = function(value)
+    SilentAimSettings.WallbangEnabled = value
+    table.clear(WallbangCache)
+end})
+RageAim:AddDropdown({Name = "Wallbang Mode", Items = {"Hybrid", "FilterIgnore", "DirectionOnly"}, Default = SilentAimSettings.WallbangMode, Flag = "WallbangMode", Callback = function(value)
+    SilentAimSettings.WallbangMode = value
+end})
+RageAim:AddSlider({Name = "Wallbang Max Thickness", Min = 1, Max = 25, Default = SilentAimSettings.WallbangMaxWallThickness, Rounding = 0, Flag = "WallbangMaxWallThickness", Callback = function(value)
+    SilentAimSettings.WallbangMaxWallThickness = value
+end})
 local CrimWeaponGroup = Rage:AddGroup("Crim Weapon Controls", Library.Icons.crosshairs)
 CrimWeaponGroup:AddLabel("Uses the game's equipped Tool input; no fake GNX_U fire calls.")
 local automatic_fire_toggle = CrimWeaponGroup:AddCheckbox({Name = "Automatic Fire", Default = SilentAimSettings.AutomaticFireEnabled, Flag = "AutomaticFireEnabled", Callback = function(value)
@@ -2609,6 +2625,99 @@ resume(create(function()
     end)
 end))
 
+local WallbangCache = {}
+
+local function is_player_descendant(instance)
+    if not instance then return false end
+    for _, player in ipairs(GetPlayers(Players)) do
+        local char = player.Character
+        if char and instance:IsDescendantOf(char) then
+            return true
+        end
+    end
+    return false
+end
+
+local function get_wallbang_blockers(origin, target_pos, target_character)
+    if not SilentAimSettings.WallbangEnabled then return nil end
+    local now = tick()
+    local ttl = math.max(0.05, tonumber(SilentAimSettings.WallbangCacheTTL) or 0.25)
+    local cache_key = target_character or workspace
+    local cached = WallbangCache[cache_key]
+    if cached and (now - cached.time) <= ttl then
+        return cached.parts
+    end
+
+    local delta = target_pos - origin
+    local distance = delta.Magnitude
+    if distance <= 0.01 then return nil end
+    local dir = delta / distance
+
+    local blockers = {}
+    local seen = {}
+    local current_origin = origin
+    local max_steps = math.max(1, math.floor(tonumber(SilentAimSettings.WallbangMaxSteps) or 4))
+    local max_thickness = math.max(0.5, tonumber(SilentAimSettings.WallbangMaxWallThickness) or 4)
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+
+    for _ = 1, max_steps do
+        local remaining = (target_pos - current_origin).Magnitude
+        if remaining <= 0.5 then break end
+
+        local exclude = {LocalPlayer.Character}
+        if target_character then table.insert(exclude, target_character) end
+        for part in pairs(seen) do table.insert(exclude, part) end
+        params.FilterDescendantsInstances = exclude
+
+        local hit = workspace:Raycast(current_origin, dir * remaining, params)
+        if not hit or not hit.Instance then break end
+        if target_character and hit.Instance:IsDescendantOf(target_character) then break end
+        if is_player_descendant(hit.Instance) then
+            seen[hit.Instance] = true
+            current_origin = hit.Position + dir * 0.25
+            continue
+        end
+
+        -- Probe past the hit part to estimate thickness.
+        local exit_origin = hit.Position + dir * max_thickness
+        local thickness_ok = (exit_origin - hit.Position).Magnitude <= max_thickness
+        if not thickness_ok then break end
+
+        seen[hit.Instance] = true
+        table.insert(blockers, hit.Instance)
+        current_origin = exit_origin
+    end
+
+    WallbangCache[cache_key] = { time = now, parts = blockers }
+    return blockers
+end
+
+local function clone_ignore_list(existing, extra_parts)
+    local out = {}
+    local seen = {}
+    if type(existing) == "table" then
+        for _, item in ipairs(existing) do
+            if item and not seen[item] then
+                seen[item] = true
+                table.insert(out, item)
+            end
+        end
+    end
+    if type(extra_parts) == "table" then
+        for _, part in ipairs(extra_parts) do
+            if part and not seen[part] then
+                seen[part] = true
+                table.insert(out, part)
+            end
+        end
+    end
+    return out
+end
+
+
 -- hooks
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
@@ -2622,26 +2731,41 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
         if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
                 local A_Ray = Arguments[2]
-
                 local HitPart = getClosestPlayer("Rage")
                 if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
-
+                    local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
+                    local mode = SilentAimSettings.WallbangMode
+                    if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") then
+                        local blockers = get_wallbang_blockers(A_Ray.Origin, predicted, HitPart.Parent)
+                        if blockers and #blockers > 0 then
+                            Arguments[3] = clone_ignore_list(Arguments[3], blockers)
+                        end
+                    end
+                    Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, predicted))
                     return oldNamecall(unpack(Arguments))
                 end
             end
-        elseif Method == "FindPartOnRayWithWhitelist" and SelectedMethod == Method then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
-                local A_Ray = Arguments[2]
-
+        elseif Method == "Raycast" and SelectedMethod == Method then
+            if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
+                local A_Origin = Arguments[2]
                 local HitPart = getClosestPlayer("Rage")
                 if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
-
+                    local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
+                    local mode = SilentAimSettings.WallbangMode
+                    local params = Arguments[4]
+                    if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") and typeof(params) == "RaycastParams" then
+                        local blockers = get_wallbang_blockers(A_Origin, predicted, HitPart.Parent)
+                        if blockers and #blockers > 0 then
+                            local cloned = RaycastParams.new()
+                            cloned.FilterType = Enum.RaycastFilterType.Exclude
+                            cloned.IgnoreWater = params.IgnoreWater
+                            cloned.CollisionGroup = params.CollisionGroup
+                            cloned.RespectCanCollide = params.RespectCanCollide
+                            cloned.FilterDescendantsInstances = clone_ignore_list(params.FilterDescendantsInstances, blockers)
+                            Arguments[4] = cloned
+                        end
+                    end
+                    Arguments[3] = getDirection(A_Origin, predicted)
                     return oldNamecall(unpack(Arguments))
                 end
             end
