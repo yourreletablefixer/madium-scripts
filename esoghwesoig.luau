@@ -51,6 +51,16 @@ local SilentAimSettings = {
     TriggerFOV = 35,
     TriggerTargetPart = "Head",
     TriggerVisibleCheck = true,
+        -- Triggerbot remote event settings
+        TriggerFireRemote = true,           -- Fire GNX_U remote when triggerbot activates
+        TriggerFireOnce = true,             -- Only fire once per target change
+        TriggerRequireVisible = true,       -- Only fire if target is visible
+        TriggerRequireTeamCheck = false,    -- Only fire if target passes team check
+        TriggerRequireHealth = true,        -- Only fire if target has health > 0
+        -- Automatic fire settings
+        AutomaticFireEnabled = false,       -- Enable automatic fire
+        AutomaticFireStopOnTargetChange = true, -- Stop firing when target changes
+        AutomaticFireRate = 0.1,            -- Fire rate in seconds
 
     -- Visual/ESP settings (added from Neverlose)
     -- ESP settings
@@ -171,7 +181,7 @@ local SilentAimSettings = {
     HitmarkerEnabled = false,
     HitmarkerColor = Color3.fromRGB(255, 255, 255),
     HitmarkerSize = 8,
-    HitmarkerDuration = 0.18
+    HitmarkerDuration = 0.18,
 }
 
 -- variables
@@ -308,6 +318,39 @@ silent_target_highlight.FillTransparency = 0.65
 silent_target_highlight.OutlineTransparency = 0
 silent_target_highlight.Enabled = false
 silent_target_highlight.Parent = workspace
+
+-- GNX_U Remote Event lookup. Never create a client-only replacement:
+-- only a server-created RemoteEvent can receive a meaningful FireServer call.
+local GNX_Remote = nil
+local function get_GNX_Remote()
+    if GNX_Remote and GNX_Remote.Parent and GNX_Remote:IsA("RemoteEvent") then
+        return GNX_Remote
+    end
+
+    GNX_Remote = nil
+    local replicated_storage = game:GetService("ReplicatedStorage")
+    local candidate = replicated_storage:FindFirstChild("GNX_U", true)
+    if candidate and candidate:IsA("RemoteEvent") then
+        GNX_Remote = candidate
+    end
+    return GNX_Remote
+end
+
+local function fire_GNX_Remote()
+    local remote = get_GNX_Remote()
+    if not remote then return false end
+    local ok = pcall(function()
+        remote:FireServer()
+    end)
+    return ok
+end
+
+-- Automatic fire state tracking
+local automatic_fire_active = false
+local last_automatic_target = nil
+local last_automatic_fire_time = 0
+local last_trigger_target = nil
+local target_chams_only = false
 
 local fov_circle = Drawing.new("Circle")
 fov_circle.Thickness = 1
@@ -975,8 +1018,14 @@ local function getClosestPlayer(mode)
 
         local Distance = (getMousePosition() - ScreenPosition).Magnitude
         if Distance <= (DistanceToMouse or FOVRadius or 2000) then
-            Closest = ((TargetPartName == "Random" and Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]) or Character[TargetPartName])
-            DistanceToMouse = Distance
+            local selected_name = TargetPartName == "Random"
+                and ValidTargetParts[math.random(1, #ValidTargetParts)]
+                or TargetPartName
+            local target_part = FindFirstChild(Character, selected_name)
+            if target_part then
+                Closest = target_part
+                DistanceToMouse = Distance
+            end
         end
     end
     return Closest
@@ -1408,13 +1457,14 @@ end})
 RageAim:AddSlider({Name = "Rage Prediction Amount", Min = 0, Max = 1, Default = SilentAimSettings.RagePredictionAmount, Decimals = 3, Flag = "RagePredictionAmount", Callback = function(value)
     SilentAimSettings.RagePredictionAmount = value
 end})
-local rage_mouse_position = RageAim:AddCheckbox({Name = "Show Current Target Chams", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
+local rage_mouse_position = RageAim:AddCheckbox({Name = "Show Silent Aim Target", Default = SilentAimSettings.RageShowSilentAimTarget, Flag = "RageShowSilentAimTarget", Callback = function(value)
     if Toggles.MousePosition then Toggles.MousePosition.Value = value end
+    target_chams_only = value == true
     silent_target_highlight.Enabled = value
     SilentAimSettings.RageShowSilentAimTarget = value
 end})
 Toggles.MousePosition = bind_control(Toggles, "MousePosition", rage_mouse_position, SilentAimSettings.RageShowSilentAimTarget)
-local rage_mouse_color = RageAim:AddColorPicker({Name = "Target Chams Color", Default = SilentAimSettings.RageTargetColor, Flag = "RageTargetColor", Callback = function(value)
+local rage_mouse_color = RageAim:AddColorPicker({Name = "Mouse Visualize Color", Default = SilentAimSettings.RageTargetColor, Flag = "RageTargetColor", Callback = function(value)
     if Options.MouseVisualizeColor then Options.MouseVisualizeColor.Value = value end
     silent_target_highlight.FillColor = value
     silent_target_highlight.OutlineColor = value
@@ -2161,7 +2211,7 @@ local function update_esp_entry(player, entry)
         entry.tracer.To = Vector2.new(center.X, center.Y)
         entry.tracer.Color = esp.TracerColor
     end
-    if esp.Chams then
+    if esp.Chams and not target_chams_only then
         if not entry.highlight or not entry.highlight.Parent then
             entry.highlight = Instance.new("Highlight")
             entry.highlight.Name = "DauxESPHighlight"
@@ -2389,17 +2439,65 @@ resume(create(function()
                 local now = tick()
                 local delay_seconds = (SilentAimSettings.TriggerBotDelay or 0) / 1000
                 local hit_chance = math.clamp(SilentAimSettings.TriggerBotHitChance or 100, 0, 100)
-                if (now - LastTriggerTime) >= delay_seconds
+                
+                -- Validate the current character and Humanoid before reading health.
+                local character = trigger_player.Character
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                local conditions_met = humanoid ~= nil and humanoid.Health > 0
+                if conditions_met and SilentAimSettings.TriggerRequireVisible then
+                    conditions_met = IsPlayerVisible(trigger_player, "Legit")
+                end
+                if conditions_met and SilentAimSettings.TriggerRequireTeamCheck then
+                    conditions_met = trigger_player.Team ~= LocalPlayer.Team
+                end
+
+                local is_new_target = trigger_player ~= last_trigger_target
+                local may_fire = not SilentAimSettings.TriggerFireOnce or is_new_target
+                if conditions_met and may_fire
+                    and (now - LastTriggerTime) >= delay_seconds
                     and (TriggerRandom:NextNumber() * 100) <= hit_chance
                 then
-                    if SilentAimSettings.TriggerFreezeEnabled then freezeTargetOneFrame(trigger_part) end
+                    -- Only send the remote after the local click was accepted.
                     if pressMouseOne() then
                         LastTriggeredPlayer = trigger_player
                         LastTriggeredAt = now
                         LastTriggerTime = now
+                        last_trigger_target = trigger_player
+                        if SilentAimSettings.TriggerFireRemote then
+                            fire_GNX_Remote()
+                        end
                     end
                 end
             end
+        end
+
+        -- Automatic fire uses the owning Player as its stable target identity,
+        -- not the target part (which can change with hitbox selection/respawn).
+        if SilentAimSettings.AutomaticFireEnabled then
+            local target_part = getClosestPlayer("Rage")
+            local current_target = target_part and getPlayerForInstance(target_part) or nil
+
+            local target_changed = current_target ~= last_automatic_target
+            last_automatic_target = current_target
+
+            if not current_target then
+                automatic_fire_active = false
+            elseif target_changed and SilentAimSettings.AutomaticFireStopOnTargetChange then
+                -- Re-arm on the next frame rather than firing on the transition frame.
+                automatic_fire_active = false
+            else
+                automatic_fire_active = true
+                local fire_rate = math.max(0.01, tonumber(SilentAimSettings.AutomaticFireRate) or 0.1)
+                local fire_now = tick()
+                if (fire_now - last_automatic_fire_time) >= fire_rate then
+                    if fire_GNX_Remote() then
+                        last_automatic_fire_time = fire_now
+                    end
+                end
+            end
+        else
+            automatic_fire_active = false
+            last_automatic_target = nil
         end
 
         if SilentAimSettings.LookCollideEnabled then
@@ -2448,8 +2546,11 @@ resume(create(function()
                 if active then current_target_part = getClosestPlayer("Legit") end
             end
         end
-        local target_character = current_target_part and current_target_part.Parent
-        if target_character and target_character:IsA("Model") then
+        local target_player = current_target_part and getPlayerForInstance(current_target_part)
+        local target_character = target_player and target_player.Character
+        local target_humanoid = target_character and target_character:FindFirstChildOfClass("Humanoid")
+        local target_root = target_character and target_character:FindFirstChild("HumanoidRootPart")
+        if target_player and target_player ~= LocalPlayer and target_humanoid and target_humanoid.Health > 0 and target_root and target_character then
             silent_target_highlight.Adornee = target_character
             silent_target_highlight.FillColor = SilentAimSettings.RageTargetColor
             silent_target_highlight.OutlineColor = SilentAimSettings.RageTargetColor
