@@ -438,24 +438,42 @@ local Passed, Statement = pcall(function()
 				Visible = false
 			})
 			-- //
-			local Page_Page_Left = utility:RenderObject("Frame", {
+			local Page_Page_Left = utility:RenderObject("ScrollingFrame", {
 				BackgroundColor3 = Color3.fromRGB(0, 0, 0),
 				BackgroundTransparency = 1,
 				BorderColor3 = Color3.fromRGB(0, 0, 0),
 				BorderSizePixel = 0,
 				Parent = Page_Page,
 				Position = UDim2.new(0, 0, 0, 0),
-				Size = UDim2.new(0.5, -10, 1, 0)
+				Size = UDim2.new(0.5, -10, 1, 0),
+				Active = true,
+				AutomaticCanvasSize = "Y",
+				CanvasSize = UDim2.new(0, 0, 0, 0),
+				ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+				ScrollBarImageTransparency = 0,
+				ScrollBarThickness = 4,
+				ScrollingDirection = "Y",
+				ScrollingEnabled = true,
+				VerticalScrollBarInset = "None"
 			})
 			--
-			local Page_Page_Right = utility:RenderObject("Frame", {
+			local Page_Page_Right = utility:RenderObject("ScrollingFrame", {
 				BackgroundColor3 = Color3.fromRGB(0, 0, 0),
 				BackgroundTransparency = 1,
 				BorderColor3 = Color3.fromRGB(0, 0, 0),
 				BorderSizePixel = 0,
 				Parent = Page_Page,
 				Position = UDim2.new(0.5, 10, 0, 0),
-				Size = UDim2.new(0.5, -10, 1, 0)
+				Size = UDim2.new(0.5, -10, 1, 0),
+				Active = true,
+				AutomaticCanvasSize = "Y",
+				CanvasSize = UDim2.new(0, 0, 0, 0),
+				ScrollBarImageColor3 = Color3.fromRGB(65, 65, 65),
+				ScrollBarImageTransparency = 0,
+				ScrollBarThickness = 4,
+				ScrollingDirection = "Y",
+				ScrollingEnabled = true,
+				VerticalScrollBarInset = "None"
 			})
 			-- //
 			local Page_Left_List = utility:RenderObject("UIListLayout", {
