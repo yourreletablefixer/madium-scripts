@@ -1428,10 +1428,12 @@ local Passed, Statement = pcall(function()
 							BackgroundTransparency = 1,
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
 							BorderSizePixel = 0,
+							Active = true,
+							ClipsDescendants = false,
 							Parent = Content.Section.Extra,
 							Position = UDim2.new(0, Content_Holder_Outline.AbsolutePosition.X - Content.Section.Extra.AbsolutePosition.X, 0, Content_Holder_Outline.AbsolutePosition.Y - Content.Section.Extra.AbsolutePosition.Y + 21),
 							Size = UDim2.new(1, -98, 0, (18 * #Content.Options) + 2),
-							ZIndex = 6
+							ZIndex = 20
 						})
 						-- //
 						local Open_Holder_Outline = utility:RenderObject("Frame", {
@@ -1442,7 +1444,7 @@ local Passed, Statement = pcall(function()
 							Parent = Content_Open_Holder,
 							Position = UDim2.new(0, 0, 0, 0),
 							Size = UDim2.new(1, 0, 1, 0),
-							ZIndex = 6
+							ZIndex = 20
 						})
 						-- //
 						local Open_Holder_Outline_Frame = utility:RenderObject("Frame", {
@@ -1453,7 +1455,8 @@ local Passed, Statement = pcall(function()
 							Parent = Open_Holder_Outline,
 							Position = UDim2.new(0, 1, 0, 1),
 							Size = UDim2.new(1, -2, 1, -2),
-							ZIndex = 6
+							ZIndex = 20,
+							ClipsDescendants = true
 						})
 						-- //
 						for Index, Option in pairs(Content.Options) do
@@ -1464,8 +1467,9 @@ local Passed, Statement = pcall(function()
 								BorderSizePixel = 0,
 								Parent = Open_Holder_Outline_Frame,
 								Position = UDim2.new(0, 0, 0, 18 * (Index - 1)),
-								Size = UDim2.new(1, 0, 1 / #Content.Options, 0),
-								ZIndex = 6
+								Size = UDim2.new(1, 0, 0, 18),
+								ZIndex = 21,
+								Active = true
 							})
 							-- //
 							local Frame_Option_Title = utility:RenderObject("TextLabel", {
@@ -1476,7 +1480,7 @@ local Passed, Statement = pcall(function()
 								Parent = Outline_Frame_Option,
 								Position = UDim2.new(0, 8, 0, 0),
 								Size = UDim2.new(1, 0, 1, 0),
-								ZIndex = 6,
+								ZIndex = 21,
 								Font = "Code",
 								RichText = true,
 								Text = tostring(Option),
@@ -1494,7 +1498,7 @@ local Passed, Statement = pcall(function()
 								Parent = Outline_Frame_Option,
 								Position = UDim2.new(0, 8, 0, 0),
 								Size = UDim2.new(1, 0, 1, 0),
-								ZIndex = 6,
+								ZIndex = 21,
 								Font = "Code",
 								RichText = true,
 								Text = tostring(Option),
@@ -1513,7 +1517,8 @@ local Passed, Statement = pcall(function()
 								Parent = Outline_Frame_Option,
 								Size = UDim2.new(1, 0, 1, 0),
 								Text = "",
-								ZIndex = 6
+								ZIndex = 21,
+								Active = true
 							})
 							--
 							do -- // Connections
