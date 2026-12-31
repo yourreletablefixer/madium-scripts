@@ -2267,6 +2267,7 @@ local Passed, Statement = pcall(function()
 			local Content = {
 				Name = (Properties.name or Properties.Name or Properties.title or Properties.Title or "New Toggle"),
 				State = (Properties.state or Properties.State or Properties.def or Properties.Def or Properties.default or Properties.Default or Color3.fromRGB(255, 255, 255)),
+				Transparency = (Properties.transparency or Properties.Transparency or 0),
 				Callback = (Properties.callback or Properties.Callback or Properties.callBack or Properties.CallBack or function() end),
 				Content = {
 					Open = false
@@ -2366,8 +2367,11 @@ local Passed, Statement = pcall(function()
 				})
 				--
 				do -- // Functions
-					function Content:Set(state)
+					function Content:Set(state, transparency)
 						Content.State = state
+						if transparency ~= nil then
+							Content.Transparency = math.clamp(transparency, 0, 1)
+						end
 						--
 						Holder_Outline_Frame.BackgroundColor3 = Content.State
 						--
@@ -2375,7 +2379,7 @@ local Passed, Statement = pcall(function()
 					end
 					--
 					function Content:Get()
-						return Content.State
+						return Content.State, Content.Transparency
 					end
 					--
 					function Content:Open()
@@ -2462,7 +2466,8 @@ local Passed, Statement = pcall(function()
 							Parent = Open_Outline_Frame,
 							Position = UDim2.new(0, 2, 1, -14),
 							Size = UDim2.new(0, 152, 0, 12),
-							ZIndex = 6
+							ZIndex = 6,
+							Active = true
 						})
 						-- //
 						local ValSat_Picker_Color = utility:RenderObject("Frame", {
@@ -2537,6 +2542,49 @@ local Passed, Statement = pcall(function()
 							Rotation = 90,
 							Parent = Hue_Picker_Color
 						})
+						local Transparency_Picker_Color = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(48, 48, 48),
+							BorderSizePixel = 0,
+							Parent = Transparency_Picker_Outline,
+							Position = UDim2.new(0, 1, 0, 1),
+							Size = UDim2.new(1, -2, 1, -2),
+							ZIndex = 7,
+							Active = true
+						})
+						for column = 0, 18 do
+							utility:RenderObject("Frame", {
+								BackgroundColor3 = column % 2 == 0 and Color3.fromRGB(88, 88, 88) or Color3.fromRGB(48, 48, 48),
+								BorderSizePixel = 0,
+								Parent = Transparency_Picker_Color,
+								Position = UDim2.new(0, column * 8, 0, 0),
+								Size = UDim2.new(0, math.min(8, 150 - column * 8), 1, 0),
+								ZIndex = 7
+							})
+						end
+						local Transparency_Picker_Gradient = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BorderSizePixel = 0,
+							Parent = Transparency_Picker_Color,
+							Size = UDim2.new(1, 0, 1, 0),
+							ZIndex = 8
+						})
+						utility:RenderObject("UIGradient", {
+							Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 255, 255)),
+							Transparency = NumberSequence.new({
+								NumberSequenceKeypoint.new(0, 0),
+								NumberSequenceKeypoint.new(1, 1)
+							}),
+							Rotation = 0,
+							Parent = Transparency_Picker_Gradient
+						})
+						local Transparency_Marker = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BorderColor3 = Color3.fromRGB(0, 0, 0),
+							BorderSizePixel = 1,
+							Parent = Transparency_Picker_Color,
+							Size = UDim2.new(0, 3, 1, 0),
+							ZIndex = 9
+						})
 						local Hue_Marker = utility:RenderObject("Frame", {
 							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -2553,6 +2601,8 @@ local Passed, Statement = pcall(function()
 							local color = Color3.fromHSV(hue, 1, 1)
 							ValSat_Picker_Color.BackgroundColor3 = color
 							ValSat_White_Gradient.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), color)
+							Transparency_Picker_Gradient.BackgroundColor3 = color
+							Transparency_Marker.Position = UDim2.new(Content.Transparency, -1, 0, 0)
 							ValSat_Marker.Position = UDim2.new(saturation, -3, 1 - value, -3)
 							Hue_Marker.Position = UDim2.new(0, -1, hue, -1)
 						end
@@ -2563,9 +2613,11 @@ local Passed, Statement = pcall(function()
 								value = 1 - math.clamp((mouse.Y - ValSat_Picker_Color.AbsolutePosition.Y) / ValSat_Picker_Color.AbsoluteSize.Y, 0, 1)
 							elseif dragging == "hue" then
 								hue = math.clamp((mouse.Y - Hue_Picker_Color.AbsolutePosition.Y) / Hue_Picker_Color.AbsoluteSize.Y, 0, 1)
+							elseif dragging == "transparency" then
+								Content.Transparency = math.clamp((mouse.X - Transparency_Picker_Color.AbsolutePosition.X) / Transparency_Picker_Color.AbsoluteSize.X, 0, 1)
 							end
 							local color = Color3.fromHSV(hue, saturation, value)
-							Content:Set(color)
+							Content:Set(color, Content.Transparency)
 							refresh_picker()
 						end
 						refresh_picker()
@@ -2588,12 +2640,15 @@ local Passed, Statement = pcall(function()
 								Connections = nil
 							end
 							--
-							function Content.Content:Refresh(state)
+							function Content.Content:Refresh(state, transparency)
 								if state then
 									Content.State = state
 									hue, saturation, value = Color3.toHSV(state)
-									refresh_picker()
 								end
+								if transparency ~= nil then
+									Content.Transparency = math.clamp(transparency, 0, 1)
+								end
+								refresh_picker()
 							end
 						end
 						--
@@ -2610,6 +2665,12 @@ local Passed, Statement = pcall(function()
 							utility:CreateConnection(Hue_Picker_Outline.InputBegan, function(Input)
 								if Input.UserInputType == Enum.UserInputType.MouseButton1 then
 									dragging = "hue"
+									update_picker()
+								end
+							end)
+							utility:CreateConnection(Transparency_Picker_Outline.InputBegan, function(Input)
+								if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+									dragging = "transparency"
 									update_picker()
 								end
 							end)
