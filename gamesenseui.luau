@@ -2682,7 +2682,18 @@ local Passed, Statement = pcall(function()
 								end
 							end)
 							utility:CreateConnection(uis.InputChanged, function(Input)
-								if dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
+								if Input.UserInputType == Enum.UserInputType.MouseWheel then
+									local mouse = utility:MouseLocation() - select(1, gui_service:GetGuiInset())
+									local position = ValSat_Picker_Color.AbsolutePosition
+									local size = ValSat_Picker_Color.AbsoluteSize
+									if mouse.X >= position.X and mouse.Y >= position.Y
+										and mouse.X <= position.X + size.X and mouse.Y <= position.Y + size.Y
+									then
+										value = math.clamp(value + Input.Position.Z * 0.05, 0, 1)
+										Content:Set(Color3.fromHSV(hue, saturation, value), Content.Transparency)
+										refresh_picker()
+									end
+								elseif dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
 									update_picker()
 								end
 							end)
