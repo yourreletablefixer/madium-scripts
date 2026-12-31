@@ -1335,6 +1335,7 @@ local legit_enabled
 local rage_enabled
 local WallbangCache = {}
 local WallbangResolving = false
+local RayHandlerWallbangResolving = false
 
 local function set_aim_enabled(mode, value)
     value = value == true
@@ -2667,9 +2668,16 @@ local function get_wallbang_blockers(origin, target_pos, target_character)
         local remaining = (target_pos - current_origin).Magnitude
         if remaining <= 0.5 then break end
 
-        local exclude = {LocalPlayer.Character}
-        if target_character then table.insert(exclude, target_character) end
-        for part in pairs(seen) do table.insert(exclude, part) end
+        local exclude = {}
+        if typeof(LocalPlayer.Character) == "Instance" then
+            table.insert(exclude, LocalPlayer.Character)
+        end
+        if typeof(target_character) == "Instance" then
+            table.insert(exclude, target_character)
+        end
+        for part in pairs(seen) do
+            if typeof(part) == "Instance" then table.insert(exclude, part) end
+        end
         params.FilterDescendantsInstances = exclude
 
         local hit = workspace:Raycast(current_origin, dir * remaining, params)
@@ -2700,7 +2708,7 @@ local function clone_ignore_list(existing, extra_parts)
     local seen = {}
     if type(existing) == "table" then
         for _, item in ipairs(existing) do
-            if item and not seen[item] then
+            if typeof(item) == "Instance" and not seen[item] then
                 seen[item] = true
                 table.insert(out, item)
             end
@@ -2708,7 +2716,7 @@ local function clone_ignore_list(existing, extra_parts)
     end
     if type(extra_parts) == "table" then
         for _, part in ipairs(extra_parts) do
-            if part and not seen[part] then
+            if typeof(part) == "Instance" and not seen[part] then
                 seen[part] = true
                 table.insert(out, part)
             end
@@ -2717,6 +2725,51 @@ local function clone_ignore_list(existing, extra_parts)
     return out
 end
 
+-- Crim's projectile path owns the recursion in Modules.RayHandler. Modify
+-- that module's CastRay input instead of rewriting every workspace ray call.
+local function install_crim_rayhandler_wallbang()
+    if type(hookfunction) ~= "function" then return false end
+
+    local ok, ray_handler = pcall(function()
+        local modules = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+        local module_script = modules and modules:FindFirstChild("RayHandler")
+        return module_script and require(module_script)
+    end)
+    if not ok or type(ray_handler) ~= "table" or type(ray_handler.CastRay) ~= "function" then
+        return false
+    end
+
+    local original_cast_ray
+    original_cast_ray = hookfunction(ray_handler.CastRay, newcclosure(function(ray, ignore_list, target, ray_type, ...)
+        if RayHandlerWallbangResolving
+            or not SilentAimSettings.WallbangEnabled
+            or not rage_silent_aim_active()
+            or typeof(ray) ~= "Ray"
+            or type(ignore_list) ~= "table"
+        then
+            return original_cast_ray(ray, ignore_list, target, ray_type, ...)
+        end
+
+        local hit_part = getClosestPlayer("Rage")
+        if not hit_part then
+            return original_cast_ray(ray, ignore_list, target, ray_type, ...)
+        end
+
+        local predicted = getPredictedTargetPosition(hit_part, "Rage") or hit_part.Position
+        RayHandlerWallbangResolving = true
+        local blockers_ok, blockers = pcall(get_wallbang_blockers, ray.Origin, predicted, hit_part.Parent)
+        RayHandlerWallbangResolving = false
+        if not blockers_ok or type(blockers) ~= "table" or #blockers == 0 then
+            return original_cast_ray(ray, ignore_list, target, ray_type, ...)
+        end
+
+        local merged_ignore_list = clone_ignore_list(ignore_list, blockers)
+        return original_cast_ray(ray, merged_ignore_list, target, ray_type, ...)
+    end))
+    return true
+end
+
+install_crim_rayhandler_wallbang()
 
 -- hooks
 local oldNamecall
@@ -2734,16 +2787,9 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
                 local HitPart = getClosestPlayer("Rage")
                 if HitPart then
                     local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
-                    local mode = SilentAimSettings.WallbangMode
-                    if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") then
-                        WallbangResolving = true
-                        local blockers_ok, blockers = pcall(get_wallbang_blockers, A_Ray.Origin, predicted, HitPart.Parent)
-                        WallbangResolving = false
-                        if not blockers_ok then blockers = nil end
-                        if blockers and #blockers > 0 then
-                            Arguments[3] = clone_ignore_list(Arguments[3], blockers)
-                        end
-                    end
+                    -- This game recursively replays the ray in RayHandler. Do
+                    -- not rewrite its ignore list; that causes its legacy cast
+                    -- path to reject the list as a non-Object value.
                     Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, predicted))
                     return oldNamecall(unpack(Arguments))
                 end
@@ -2754,23 +2800,7 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
                 local HitPart = getClosestPlayer("Rage")
                 if HitPart then
                     local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
-                    local mode = SilentAimSettings.WallbangMode
                     local params = Arguments[4]
-                    if SilentAimSettings.WallbangEnabled and (mode == "FilterIgnore" or mode == "Hybrid") and typeof(params) == "RaycastParams" then
-                        WallbangResolving = true
-                        local blockers_ok, blockers = pcall(get_wallbang_blockers, A_Origin, predicted, HitPart.Parent)
-                        WallbangResolving = false
-                        if not blockers_ok then blockers = nil end
-                        if blockers and #blockers > 0 then
-                            local cloned = RaycastParams.new()
-                            cloned.FilterType = Enum.RaycastFilterType.Exclude
-                            cloned.IgnoreWater = params.IgnoreWater
-                            cloned.CollisionGroup = params.CollisionGroup
-                            cloned.RespectCanCollide = params.RespectCanCollide
-                            cloned.FilterDescendantsInstances = clone_ignore_list(params.FilterDescendantsInstances, blockers)
-                            Arguments[4] = cloned
-                        end
-                    end
                     Arguments[3] = getDirection(A_Origin, predicted)
                     return oldNamecall(unpack(Arguments))
                 end
