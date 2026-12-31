@@ -61,6 +61,8 @@ local SilentAimSettings = {
         AutomaticFireEnabled = false,       -- Enable automatic fire
         AutomaticFireStopOnTargetChange = true, -- Stop firing when target changes
         AutomaticFireRate = 0.12,           -- Crim weapon input interval in seconds
+        ExperimentalRapidFireEnabled = false,
+        ExperimentalRapidFireInterval = 0.03,
 
     -- Visual/ESP settings (added from Neverlose)
     -- ESP settings
@@ -133,6 +135,7 @@ local SilentAimSettings = {
     ToggleKey = "RightAlt",
     FovEnabled = false,
     FovValue = 90,
+    SensitivityLockEnabled = false,
     FullBrightEnabled = false,
     WorldBrightness = 2,
     WorldClockTime = 14,
@@ -151,6 +154,7 @@ local SilentAimSettings = {
     WorldAtmosphereDensity = 0.25,
     WorldAtmosphereHaze = 0,
     WorldAtmosphereGlare = 0,
+    WorldPostEffectsDisabled = false,
     LookCollideEnabled = false,
     LookCollideDistance = 200,
     LookCollideRestoreOnDisable = true,
@@ -338,6 +342,10 @@ end
 local automatic_fire_active = false
 local last_automatic_target = nil
 local last_automatic_fire_time = 0
+local last_rapid_fire_time = 0
+local RapidFireRemote
+local RapidFireRemoteShot
+local fireRapidFireRemote
 local last_trigger_target = nil
 local target_chams_only = false
 
@@ -704,6 +712,47 @@ pcall(function()
 end)
 local OriginalCameraFieldOfView = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70
 
+local UserGameSettings = nil
+pcall(function()
+    UserGameSettings = UserSettings():GetService("UserGameSettings")
+end)
+local SensitivityLockState = {
+    Captured = false,
+    MouseDeltaSensitivity = nil,
+    MouseSensitivity = nil,
+}
+
+local function captureSensitivity()
+    if SensitivityLockState.Captured then return end
+    pcall(function()
+        SensitivityLockState.MouseDeltaSensitivity = UserInputService.MouseDeltaSensitivity
+    end)
+    if UserGameSettings then
+        pcall(function()
+            SensitivityLockState.MouseSensitivity = UserGameSettings.MouseSensitivity
+        end)
+    end
+    SensitivityLockState.Captured = true
+end
+
+local function applySensitivityLock()
+    if not SilentAimSettings.SensitivityLockEnabled then
+        SensitivityLockState.Captured = false
+        return
+    end
+    captureSensitivity()
+    if SensitivityLockState.MouseDeltaSensitivity ~= nil then
+        pcall(function()
+            UserInputService.MouseDeltaSensitivity = SensitivityLockState.MouseDeltaSensitivity
+        end)
+    end
+    if UserGameSettings and SensitivityLockState.MouseSensitivity ~= nil then
+        pcall(function()
+            UserGameSettings.MouseSensitivity = SensitivityLockState.MouseSensitivity
+        end)
+    end
+end
+
 local function applyFov()
     local camera = workspace.CurrentCamera
     if not camera then return end
@@ -713,6 +762,27 @@ local function applyFov()
 end
 local WorldColorCorrection
 local WorldAtmosphere
+local DisabledPostEffects = {}
+
+local function applyPostEffectLock()
+    if SilentAimSettings.WorldPostEffectsDisabled then
+        for _, effect in ipairs(WorldLighting:GetChildren()) do
+            if effect:IsA("PostEffect") and effect ~= WorldColorCorrection then
+                if DisabledPostEffects[effect] == nil then
+                    DisabledPostEffects[effect] = effect.Enabled
+                end
+                effect.Enabled = false
+            end
+        end
+    else
+        for effect, was_enabled in pairs(DisabledPostEffects) do
+            if effect and effect.Parent then
+                effect.Enabled = was_enabled
+            end
+        end
+        table.clear(DisabledPostEffects)
+    end
+end
 
 local function removeWorldEffect(effect)
     if effect then
@@ -788,6 +858,7 @@ local function applyWorldVisuals()
         WorldLighting.ExposureCompensation = SilentAimSettings.WorldExposure or 1
     end)
     applyWorldEffects()
+    applyPostEffectLock()
 end
 
 local function getPlayerForInstance(instance)
@@ -1334,6 +1405,7 @@ end
 
 local legit_enabled
 local rage_enabled
+do
 local WallbangCache = {}
 local WallbangResolving = false
 local RayHandlerWallbangResolving = false
@@ -1515,6 +1587,15 @@ local automatic_fire_rate = CrimWeaponGroup:AddSlider({Name = "Automatic Fire In
     SilentAimSettings.AutomaticFireRate = value
 end})
 Options.AutomaticFireRate = bind_control(Options, "AutomaticFireRate", automatic_fire_rate, SilentAimSettings.AutomaticFireRate)
+local rapid_fire_toggle = CrimWeaponGroup:AddCheckbox({Name = "Experimental Rapid Fire", Description = "Replays the captured GNX_S firing payload. Fire once normally after enabling so the remote signature is available.", Default = SilentAimSettings.ExperimentalRapidFireEnabled, Flag = "ExperimentalRapidFireEnabled", Callback = function(value)
+    SilentAimSettings.ExperimentalRapidFireEnabled = value
+    if not value then last_rapid_fire_time = 0 end
+end})
+Toggles.ExperimentalRapidFireEnabled = bind_control(Toggles, "ExperimentalRapidFireEnabled", rapid_fire_toggle, SilentAimSettings.ExperimentalRapidFireEnabled)
+local rapid_fire_interval = CrimWeaponGroup:AddSlider({Name = "Rapid Fire Interval (s)", Description = "Lower values replay the captured remote more frequently; server validation may still reject shots.", Min = 0.01, Max = 0.5, Default = SilentAimSettings.ExperimentalRapidFireInterval, Decimals = 2, Flag = "ExperimentalRapidFireInterval", Callback = function(value)
+    SilentAimSettings.ExperimentalRapidFireInterval = value
+end})
+Options.ExperimentalRapidFireInterval = bind_control(Options, "ExperimentalRapidFireInterval", rapid_fire_interval, SilentAimSettings.ExperimentalRapidFireInterval)
 local automatic_fire_stop = CrimWeaponGroup:AddCheckbox({Name = "Pause on Target Change", Default = SilentAimSettings.AutomaticFireStopOnTargetChange, Flag = "AutomaticFireStopOnTargetChange", Callback = function(value)
     SilentAimSettings.AutomaticFireStopOnTargetChange = value
 end})
@@ -1638,6 +1719,11 @@ local fov_value = VisualGroup:AddSlider({Name = "Camera FOV", Description = "Cam
     if SilentAimSettings.FovEnabled then applyFov() end
 end})
 Options.FovValue = bind_control(Options, "FovValue", fov_value, SilentAimSettings.FovValue)
+local sensitivity_lock = VisualGroup:AddCheckbox({Name = "Lock Criminality Sensitivity", Description = "Restores the sensitivity values present when enabled if the game changes them.", Default = SilentAimSettings.SensitivityLockEnabled, Flag = "SensitivityLockEnabled", Callback = function(value)
+    SilentAimSettings.SensitivityLockEnabled = value
+    if value then captureSensitivity() end
+end})
+Toggles.SensitivityLockEnabled = bind_control(Toggles, "SensitivityLockEnabled", sensitivity_lock, SilentAimSettings.SensitivityLockEnabled)
 local OverlayGroup = Visuals:AddGroup("Overlays", Library.Icons.crosshairs, "Right")
 
 local crosshair = OverlayGroup:AddCheckbox({Name = "Crosshair", Description = "Draws a small centered crosshair.", Default = SilentAimSettings.CrosshairEnabled, Flag = "daux_crosshair", Callback = function(value)
@@ -1727,10 +1813,14 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
         if Toggles.UniversalWallbangerEnabled then Toggles.UniversalWallbangerEnabled:SetValue(SilentAimSettings.UniversalWallbangerEnabled) end
+        if Toggles.SensitivityLockEnabled then Toggles.SensitivityLockEnabled:SetValue(SilentAimSettings.SensitivityLockEnabled) end
+        if Toggles.WorldPostEffectsDisabled then Toggles.WorldPostEffectsDisabled:SetValue(SilentAimSettings.WorldPostEffectsDisabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
         if Toggles.AutomaticFireEnabled then Toggles.AutomaticFireEnabled:SetValue(SilentAimSettings.AutomaticFireEnabled) end
+        if Toggles.ExperimentalRapidFireEnabled then Toggles.ExperimentalRapidFireEnabled:SetValue(SilentAimSettings.ExperimentalRapidFireEnabled) end
         if Toggles.AutomaticFireStopOnTargetChange then Toggles.AutomaticFireStopOnTargetChange:SetValue(SilentAimSettings.AutomaticFireStopOnTargetChange) end
         if Options.AutomaticFireRate then Options.AutomaticFireRate:SetValue(SilentAimSettings.AutomaticFireRate) end
+        if Options.ExperimentalRapidFireInterval then Options.ExperimentalRapidFireInterval:SetValue(SilentAimSettings.ExperimentalRapidFireInterval) end
         if Toggles.TriggerFreezeEnabled then Toggles.TriggerFreezeEnabled:SetValue(SilentAimSettings.TriggerFreezeEnabled) end
         if Toggles.LookCollideEnabled then Toggles.LookCollideEnabled:SetValue(SilentAimSettings.LookCollideEnabled) end
         if Toggles.RageOffsetEnabled then Toggles.RageOffsetEnabled:SetValue(SilentAimSettings.RageOffsetEnabled) end
@@ -1986,6 +2076,11 @@ WorldLightingGroup:AddSlider({Name = "Exposure", Description = "Local exposure c
 end})
 
 local WorldPostGroup = WorldGeneral:AddGroup("Post Processing", Library.Icons.pallet)
+local world_disable_post = WorldPostGroup:AddCheckbox({Name = "Disable Game Post Effects", Description = "Disables existing Bloom, Blur, DepthOfField, SunRays, and other post effects while enabled.", Default = SilentAimSettings.WorldPostEffectsDisabled, Flag = "world_disable_post_effects", Callback = function(value)
+    SilentAimSettings.WorldPostEffectsDisabled = value
+    applyPostEffectLock()
+end})
+Toggles.WorldPostEffectsDisabled = bind_control(Toggles, "WorldPostEffectsDisabled", world_disable_post, SilentAimSettings.WorldPostEffectsDisabled)
 local world_color = WorldPostGroup:AddCheckbox({Name = "Color Correction", Description = "Applies a local saturation, contrast, and tint profile.", Default = SilentAimSettings.WorldColorCorrectionEnabled, Flag = "world_color_correction", Callback = function(value)
     SilentAimSettings.WorldColorCorrectionEnabled = value
     applyWorldVisuals()
@@ -2055,9 +2150,12 @@ local function add_unbound_checkbox(group, name, flag, initial, callback)
     return group:AddCheckbox({Name = name, Flag = flag, Default = initial, Callback = callback})
 end
 
+do
 local esp = {
     Enabled = false,
     Box = true,
+    BoxFilled = false,
+    BoxFillTransparency = 0.8,
     CornerBox = false,
     Name = true,
     TeamText = false,
@@ -2071,13 +2169,25 @@ local esp = {
     Chams = false,
     TeamCheck = false,
     VisibleCheck = false,
+    UseTeamColors = false,
+    RainbowColors = false,
+    RainbowSpeed = 1,
+    TracerOrigin = "Bottom",
+    SkeletonThickness = 1,
+    ChamsVisible = true,
+    ChamsBehindWalls = true,
+    ChamsGlow = true,
+    ChamsFillTransparency = 0.55,
+    ChamsOutlineTransparency = 0.05,
     MaxDistance = 1000,
     TextSize = 13,
     BoxColor = Color3.fromRGB(0, 220, 170),
     NameColor = Color3.fromRGB(255, 255, 255),
     DistanceColor = Color3.fromRGB(190, 205, 215),
     TracerColor = Color3.fromRGB(0, 220, 170),
-    ChamsColor = Color3.fromRGB(0, 220, 170)
+    ChamsColor = Color3.fromRGB(0, 220, 170),
+    ChamsBehindColor = Color3.fromRGB(255, 80, 80),
+    ChamsGlowColor = Color3.fromRGB(0, 255, 190)
 }
 ConfigTargets.ESP = esp
 local esp_entries = {}
@@ -2101,6 +2211,9 @@ local function esp_entry(player)
         skeleton = {},
         arrow = esp_object("Triangle"),
         highlight = nil,
+        visible_chams = nil,
+        behind_chams = nil,
+        glow_chams = nil,
         player = player
     }
     for _ = 1, 8 do table.insert(entry.corner, esp_object("Line")) end
@@ -2130,6 +2243,9 @@ local function hide_esp_entry(entry)
     for _, line in ipairs(entry.corner) do line.Visible = false end
     for _, line in ipairs(entry.skeleton) do line.Visible = false end
     if entry.highlight then entry.highlight.Enabled = false end
+    if entry.visible_chams then entry.visible_chams.Enabled = false end
+    if entry.behind_chams then entry.behind_chams.Enabled = false end
+    if entry.glow_chams then entry.glow_chams.Enabled = false end
 end
 
 local function remove_esp_entry(player)
@@ -2140,6 +2256,9 @@ local function remove_esp_entry(player)
     end
     for _, line in ipairs(entry.corner) do pcall(function() line:Remove() end) end
     for _, line in ipairs(entry.skeleton) do pcall(function() line:Remove() end) end
+    for _, cham in ipairs({entry.highlight, entry.visible_chams, entry.behind_chams, entry.glow_chams}) do
+        if cham then pcall(function() cham:Destroy() end) end
+    end
     esp_entries[player] = nil
 end
 
@@ -2149,6 +2268,56 @@ local function esp_visible(character, origin, target)
     params.FilterDescendantsInstances = {LocalPlayer.Character, character}
     local result = workspace:Raycast(origin, target - origin, params)
     return result == nil
+end
+
+local function get_or_create_cham(entry, field, name, depth_mode)
+    local cham = entry[field]
+    if not cham or not cham.Parent then
+        cham = Instance.new("Highlight")
+        cham.Name = name
+        cham.DepthMode = depth_mode
+        cham.Parent = workspace
+        entry[field] = cham
+    end
+    return cham
+end
+
+local function update_esp_chams(entry, character, is_visible)
+    if entry.highlight then entry.highlight.Enabled = false end
+    if entry.visible_chams then entry.visible_chams.Enabled = false end
+    if entry.behind_chams then entry.behind_chams.Enabled = false end
+    if entry.glow_chams then entry.glow_chams.Enabled = false end
+    if not esp.Chams or target_chams_only then return end
+
+    local fill_transparency = math.clamp(tonumber(esp.ChamsFillTransparency) or 0.55, 0, 1)
+    local outline_transparency = math.clamp(tonumber(esp.ChamsOutlineTransparency) or 0.05, 0, 1)
+    if is_visible and esp.ChamsVisible then
+        local cham = get_or_create_cham(entry, "visible_chams", "DauxVisibleChams", Enum.HighlightDepthMode.Occluded)
+        cham.Adornee = character
+        cham.FillColor = esp.ChamsColor
+        cham.OutlineColor = esp.ChamsColor
+        cham.FillTransparency = fill_transparency
+        cham.OutlineTransparency = outline_transparency
+        cham.Enabled = true
+    elseif not is_visible and esp.ChamsBehindWalls then
+        local cham = get_or_create_cham(entry, "behind_chams", "DauxBehindWallChams", Enum.HighlightDepthMode.AlwaysOnTop)
+        cham.Adornee = character
+        cham.FillColor = esp.ChamsBehindColor
+        cham.OutlineColor = esp.ChamsBehindColor
+        cham.FillTransparency = math.min(0.9, fill_transparency + 0.2)
+        cham.OutlineTransparency = outline_transparency
+        cham.Enabled = true
+    end
+
+    if esp.ChamsGlow and ((is_visible and esp.ChamsVisible) or (not is_visible and esp.ChamsBehindWalls)) then
+        local glow = get_or_create_cham(entry, "glow_chams", "DauxChamsGlow", Enum.HighlightDepthMode.AlwaysOnTop)
+        glow.Adornee = character
+        glow.FillColor = is_visible and esp.ChamsColor or esp.ChamsBehindColor
+        glow.OutlineColor = esp.ChamsGlowColor
+        glow.FillTransparency = 1
+        glow.OutlineTransparency = math.clamp(outline_transparency + 0.15, 0, 1)
+        glow.Enabled = true
+    end
 end
 
 local function update_esp_entry(player, entry)
@@ -2163,7 +2332,16 @@ local function update_esp_entry(player, entry)
     local camera_position = Camera.CFrame.Position
     local distance = (camera_position - root.Position).Magnitude
     if (tonumber(esp.MaxDistance) or 0) > 0 and distance > esp.MaxDistance then return end
-    if esp.VisibleCheck and not esp_visible(character, camera_position, root.Position) then return end
+    local target_visible = esp_visible(character, camera_position, root.Position)
+    update_esp_chams(entry, character, target_visible)
+    if esp.VisibleCheck and not target_visible then return end
+
+    local display_color = esp.BoxColor
+    if esp.RainbowColors then
+        display_color = Color3.fromHSV((tick() * (tonumber(esp.RainbowSpeed) or 1)) % 1, 1, 1)
+    elseif esp.UseTeamColors and player.Team == LocalPlayer.Team then
+        display_color = Color3.fromRGB(80, 150, 255)
+    end
 
     local root_screen, root_on_screen = Camera:WorldToViewportPoint(root.Position)
     local head_screen, head_on_screen = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.35, 0))
@@ -2196,7 +2374,9 @@ local function update_esp_entry(player, entry)
         entry.box.Visible = true
         entry.box.Position = Vector2.new(left, top)
         entry.box.Size = Vector2.new(width, height)
-        entry.box.Color = esp.BoxColor
+        entry.box.Color = display_color
+        entry.box.Filled = esp.BoxFilled
+        entry.box.Transparency = math.clamp(tonumber(esp.BoxFillTransparency) or 0.8, 0, 1)
     end
     if esp.CornerBox then
         local corner = math.max(5, math.min(width, height) * 0.22)
@@ -2213,7 +2393,7 @@ local function update_esp_entry(player, entry)
         for index, pair in ipairs(points) do
             local line = entry.corner[index]
             line.Visible = true
-            line.From, line.To, line.Color = pair[1], pair[2], esp.BoxColor
+            line.From, line.To, line.Color = pair[1], pair[2], display_color
         end
     end
     if esp.Name then
@@ -2275,7 +2455,8 @@ local function update_esp_entry(player, entry)
                 line.Visible = first_visible or second_visible
                 line.From = Vector2.new(first_screen.X, first_screen.Y)
                 line.To = Vector2.new(second_screen.X, second_screen.Y)
-                line.Color = esp.BoxColor
+                line.Color = display_color
+                line.Thickness = math.max(1, tonumber(esp.SkeletonThickness) or 1)
             else
                 line.Visible = false
             end
@@ -2283,23 +2464,10 @@ local function update_esp_entry(player, entry)
     end
     if esp.Tracer then
         entry.tracer.Visible = true
-        entry.tracer.From = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y)
+        local tracer_y = esp.TracerOrigin == "Top" and 0 or (esp.TracerOrigin == "Center" and Camera.ViewportSize.Y * 0.5 or Camera.ViewportSize.Y)
+        entry.tracer.From = Vector2.new(Camera.ViewportSize.X * 0.5, tracer_y)
         entry.tracer.To = Vector2.new(center.X, center.Y)
-        entry.tracer.Color = esp.TracerColor
-    end
-    if esp.Chams and not target_chams_only then
-        if not entry.highlight or not entry.highlight.Parent then
-            entry.highlight = Instance.new("Highlight")
-            entry.highlight.Name = "DauxESPHighlight"
-            entry.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            entry.highlight.Parent = character
-        end
-        entry.highlight.Adornee = character
-        entry.highlight.Enabled = true
-        entry.highlight.FillColor = esp.ChamsColor
-        entry.highlight.OutlineColor = esp.ChamsColor
-        entry.highlight.FillTransparency = 0.78
-        entry.highlight.OutlineTransparency = 0.15
+        entry.tracer.Color = display_color
     end
 end
 
@@ -2320,6 +2488,7 @@ end
 local esp_group = ESPSubtab:AddGroup("Player ESP", Library.Icons.user)
 add_unbound_checkbox(esp_group, "Enable ESP", "daux_esp_enabled", esp.Enabled, function(v) esp.Enabled = v end)
 add_unbound_checkbox(esp_group, "Box", "daux_esp_box", esp.Box, function(v) esp.Box = v end)
+add_unbound_checkbox(esp_group, "Filled Box", "daux_esp_box_filled", esp.BoxFilled, function(v) esp.BoxFilled = v end)
 add_unbound_checkbox(esp_group, "Corner Box", "daux_esp_corner_box", esp.CornerBox, function(v) esp.CornerBox = v end)
 add_unbound_checkbox(esp_group, "Name", "daux_esp_name", esp.Name, function(v) esp.Name = v end)
 add_unbound_checkbox(esp_group, "Team", "daux_esp_team_text", esp.TeamText, function(v) esp.TeamText = v end)
@@ -2331,12 +2500,25 @@ add_unbound_checkbox(esp_group, "Tracer", "daux_esp_tracer", esp.Tracer, functio
 add_unbound_checkbox(esp_group, "Skeleton", "daux_esp_skeleton", esp.Skeleton, function(v) esp.Skeleton = v end)
 add_unbound_checkbox(esp_group, "Offscreen Arrows", "daux_esp_arrows", esp.OffscreenArrows, function(v) esp.OffscreenArrows = v end)
 add_unbound_checkbox(esp_group, "Chams", "daux_esp_chams", esp.Chams, function(v) esp.Chams = v end)
+add_unbound_checkbox(esp_group, "Visible Chams", "daux_esp_visible_chams", esp.ChamsVisible, function(v) esp.ChamsVisible = v end)
+add_unbound_checkbox(esp_group, "Behind Wall Chams", "daux_esp_behind_chams", esp.ChamsBehindWalls, function(v) esp.ChamsBehindWalls = v end)
+add_unbound_checkbox(esp_group, "Chams Glow", "daux_esp_chams_glow", esp.ChamsGlow, function(v) esp.ChamsGlow = v end)
 add_unbound_checkbox(esp_group, "Team Check", "daux_esp_team_check", esp.TeamCheck, function(v) esp.TeamCheck = v end)
 add_unbound_checkbox(esp_group, "Visible Check", "daux_esp_visible_check", esp.VisibleCheck, function(v) esp.VisibleCheck = v end)
+add_unbound_checkbox(esp_group, "Team Colors", "daux_esp_team_colors", esp.UseTeamColors, function(v) esp.UseTeamColors = v end)
+add_unbound_checkbox(esp_group, "Rainbow Colors", "daux_esp_rainbow", esp.RainbowColors, function(v) esp.RainbowColors = v end)
 esp_group:AddSlider({Name = "Max Distance", Min = 0, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end})
 esp_group:AddSlider({Name = "Text Size", Min = 8, Max = 20, Default = esp.TextSize, Rounding = 0, Flag = "daux_esp_text_size", Callback = function(v) esp.TextSize = v end})
+esp_group:AddSlider({Name = "Box Fill Transparency", Min = 0, Max = 1, Default = esp.BoxFillTransparency, Decimals = 2, Flag = "daux_esp_box_fill", Callback = function(v) esp.BoxFillTransparency = v end})
+esp_group:AddSlider({Name = "Rainbow Speed", Min = 0.1, Max = 5, Default = esp.RainbowSpeed, Decimals = 1, Flag = "daux_esp_rainbow_speed", Callback = function(v) esp.RainbowSpeed = v end})
+esp_group:AddSlider({Name = "Skeleton Thickness", Min = 1, Max = 4, Default = esp.SkeletonThickness, Rounding = 0, Flag = "daux_esp_skeleton_thickness", Callback = function(v) esp.SkeletonThickness = v end})
+esp_group:AddDropdown({Name = "Tracer Origin", Items = {"Bottom", "Center", "Top"}, Default = esp.TracerOrigin, Flag = "daux_esp_tracer_origin", Callback = function(v) esp.TracerOrigin = v end})
 esp_group:AddColorPicker({Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end})
 esp_group:AddColorPicker({Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end})
+esp_group:AddColorPicker({Name = "Behind Wall Color", Default = esp.ChamsBehindColor, Flag = "daux_esp_behind_chams_color", Callback = function(v) esp.ChamsBehindColor = v end})
+esp_group:AddColorPicker({Name = "Glow Color", Default = esp.ChamsGlowColor, Flag = "daux_esp_glow_color", Callback = function(v) esp.ChamsGlowColor = v end})
+esp_group:AddSlider({Name = "Chams Fill Transparency", Min = 0, Max = 1, Default = esp.ChamsFillTransparency, Decimals = 2, Flag = "daux_esp_chams_fill", Callback = function(v) esp.ChamsFillTransparency = v end})
+esp_group:AddSlider({Name = "Chams Outline Transparency", Min = 0, Max = 1, Default = esp.ChamsOutlineTransparency, Decimals = 2, Flag = "daux_esp_chams_outline", Callback = function(v) esp.ChamsOutlineTransparency = v end})
 for _, player in ipairs(GetPlayers(Players)) do if player ~= LocalPlayer then esp_entry(player) end end
 Players.PlayerAdded:Connect(function(player) if esp.Enabled then esp_entry(player) end end)
 Players.PlayerRemoving:Connect(remove_esp_entry)
@@ -2357,6 +2539,8 @@ RunService.RenderStepped:Connect(function()
         end
     end
 end)
+
+end
 
 local event_feed = {
     HitLogs = true,
@@ -2500,6 +2684,7 @@ end})
 
 resume(create(function()
     RenderStepped:Connect(function()
+        applySensitivityLock()
         if SilentAimSettings.FovEnabled then
             applyFov()
         else
@@ -2547,7 +2732,21 @@ resume(create(function()
 
         -- Automatic fire uses the owning Player as its stable target identity,
         -- not the target part (which can change with hitbox selection/respawn).
-        if SilentAimSettings.AutomaticFireEnabled and rage_silent_aim_active() and has_equipped_weapon() then
+        if SilentAimSettings.ExperimentalRapidFireEnabled and rage_silent_aim_active() and has_equipped_weapon() then
+            local target_part = getClosestPlayer("Rage")
+            local fire_now = tick()
+            if target_part then
+                local interval = math.max(0.01, tonumber(SilentAimSettings.ExperimentalRapidFireInterval) or 0.03)
+                if (fire_now - last_rapid_fire_time) >= interval then
+                    if fireRapidFireRemote() then
+                        last_rapid_fire_time = fire_now
+                    end
+                end
+            else
+                last_rapid_fire_time = fire_now
+            end
+            automatic_fire_active = false
+        elseif SilentAimSettings.AutomaticFireEnabled and rage_silent_aim_active() and has_equipped_weapon() then
             local target_part = getClosestPlayer("Rage")
             local current_target = target_part and getPlayerForInstance(target_part) or nil
 
@@ -2572,6 +2771,7 @@ resume(create(function()
         else
             automatic_fire_active = false
             last_automatic_target = nil
+            last_rapid_fire_time = 0
         end
 
         if SilentAimSettings.LookCollideEnabled then
@@ -2788,112 +2988,147 @@ end
 
 install_crim_rayhandler_wallbang()
 
--- hooks
-local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
-    local Method = getnamecallmethod()
-    local Arguments = {...}
-    local self = Arguments[1]
-    local chance = CalculateChance(SilentAimSettings.RageHitChance)
-    local RageActive = rage_silent_aim_active()
-    if RageActive and self == workspace and not checkcaller() and chance == true and not WallbangResolving then
-        local SelectedMethod = SilentAimSettings.RageSilentAimMethod
+fireRapidFireRemote = function()
+    if not RapidFireRemote or type(RapidFireRemoteShot) ~= "table" then
+        return false
+    end
 
-        -- Generic fallback: direct Workspace:Raycast consumers receive a
-        -- fabricated target result. Custom FastCast/RayHandler paths may reject it.
-        if Method == "Raycast"
-            and SilentAimSettings.UniversalWallbangerEnabled
-            and ValidateArguments(Arguments, ExpectedArguments.Raycast)
+    local hit_part = getClosestPlayer("Rage")
+    if not hit_part then return false end
+
+    local args = {}
+    for index = 1, RapidFireRemoteShot.n do
+        args[index] = RapidFireRemoteShot[index]
+    end
+
+    -- GNX_S uses the captured normal-shot payload. Replace only the shot
+    -- origin/direction fields when their observed types match the place data.
+    local origin = args[5]
+    if typeof(origin) ~= "Vector3" then
+        origin = Camera.CFrame.Position
+    end
+    if type(args[6]) == "table" then
+        args[5] = origin
+        args[6] = { hit_part.Position - origin }
+    end
+
+    local ok = pcall(function()
+        RapidFireRemote:FireServer(table.unpack(args, 1, RapidFireRemoteShot.n))
+    end)
+    return ok
+end
+
+-- hooks
+local hook_environment = getgenv()
+local namecall_state = hook_environment.__DauxNamecallState
+if type(namecall_state) ~= "table" then
+    namecall_state = {}
+    hook_environment.__DauxNamecallState = namecall_state
+end
+namecall_state.Settings = SilentAimSettings
+namecall_state.Expected = ExpectedArguments
+namecall_state.RageActive = rage_silent_aim_active
+namecall_state.Chance = CalculateChance
+namecall_state.Closest = getClosestPlayer
+namecall_state.Predicted = getPredictedTargetPosition
+namecall_state.Validate = ValidateArguments
+namecall_state.Direction = getDirection
+
+-- Install these metamethods once. Re-executing the script must refresh state,
+-- not wrap the already-installed handler and point its original back to itself.
+if not namecall_state.Original then
+    hook_environment.__DauxNamecallHandler = function(...)
+        local state = getgenv().__DauxNamecallState
+        local method = getnamecallmethod()
+        local arguments = {...}
+        local self = arguments[1]
+        if method == "FireServer" and typeof(self) == "Instance" and self.Name == "GNX_S" and not checkcaller() then
+            state.Remote = self
+            state.Shot = table.pack(table.unpack(arguments, 2))
+        end
+        if self ~= workspace or checkcaller() or not state.RageActive()
+            or state.Chance(state.Settings.RageHitChance) ~= true
         then
-            local hit_part = getClosestPlayer("Rage")
-            if hit_part then
-                local origin = Arguments[2]
+            return state.Original(...)
+        end
+        if method == "Raycast" and state.Settings.UniversalWallbangerEnabled
+            and state.Validate(arguments, state.Expected.Raycast)
+        then
+            local hit = state.Closest("Rage")
+            if hit then
+                local origin = arguments[2]
                 return {
-                    Instance = hit_part,
-                    Position = hit_part.Position,
-                    Distance = (hit_part.Position - origin).Magnitude,
-                    Material = hit_part.Material,
+                    Instance = hit,
+                    Position = hit.Position,
+                    Distance = (hit.Position - origin).Magnitude,
+                    Material = hit.Material,
                     Normal = Vector3.zero,
                 }
             end
         end
+        local selected = state.Settings.RageSilentAimMethod
+        local hit = state.Closest("Rage")
+        if not hit then return state.Original(...) end
+        local predicted = state.Predicted(hit, "Rage") or hit.Position
+        if method == "FindPartOnRayWithIgnoreList" and selected == method
+            and state.Validate(arguments, state.Expected.FindPartOnRayWithIgnoreList)
+        then
+            local ray = arguments[2]
+            arguments[2] = Ray.new(ray.Origin, state.Direction(ray.Origin, predicted))
+            return state.Original(table.unpack(arguments))
+        elseif method == "Raycast" and selected == method
+            and state.Validate(arguments, state.Expected.Raycast)
+        then
+            arguments[3] = state.Direction(arguments[2], predicted)
+            return state.Original(table.unpack(arguments))
+        elseif (method == "FindPartOnRay" or method == "findPartOnRay")
+            and selected:lower() == method:lower()
+            and state.Validate(arguments, state.Expected.FindPartOnRay)
+        then
+            local ray = arguments[2]
+            arguments[2] = Ray.new(ray.Origin, state.Direction(ray.Origin, predicted))
+            return state.Original(table.unpack(arguments))
+        end
+        return state.Original(...)
+    end
+    namecall_state.Original = hookmetamethod(game, "__namecall", newcclosure(hook_environment.__DauxNamecallHandler))
+end
 
-        if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
-                local A_Ray = Arguments[2]
-                local HitPart = getClosestPlayer("Rage")
-                if HitPart then
-                    local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
-                    -- This game recursively replays the ray in RayHandler. Do
-                    -- not rewrite its ignore list; that causes its legacy cast
-                    -- path to reject the list as a non-Object value.
-                    Arguments[2] = Ray.new(A_Ray.Origin, getDirection(A_Ray.Origin, predicted))
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif Method == "Raycast" and SelectedMethod == Method then
-            if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
-                local A_Origin = Arguments[2]
-                local HitPart = getClosestPlayer("Rage")
-                if HitPart then
-                    local predicted = getPredictedTargetPosition(HitPart, "Rage") or HitPart.Position
-                    local params = Arguments[4]
-                    Arguments[3] = getDirection(A_Origin, predicted)
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and SelectedMethod:lower() == Method:lower() then
-            if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
-                local A_Ray = Arguments[2]
+local index_state = hook_environment.__DauxIndexState
+if type(index_state) ~= "table" then
+    index_state = {}
+    hook_environment.__DauxIndexState = index_state
+end
+if not index_state.Original then
+    hook_environment.__DauxIndexHandler = function(self, Index)
+        local state = getgenv().__DauxIndexState
+        if state.Busy or self ~= Mouse or checkcaller()
+            or not rage_silent_aim_active()
+            or SilentAimSettings.RageSilentAimMethod ~= "Mouse.Hit/Target"
+        then
+            return state.Original(self, Index)
+        end
 
-                local HitPart = getClosestPlayer("Rage")
-                if HitPart then
-                    local Origin = A_Ray.Origin
-                    local Direction = getDirection(Origin, getPredictedTargetPosition(HitPart, "Rage"))
-                    Arguments[2] = Ray.new(Origin, Direction)
-
-                    return oldNamecall(unpack(Arguments))
-                end
-            end
-        elseif Method == "Raycast" and SelectedMethod == Method then
-            if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
-                local A_Origin = Arguments[2]
-
-                local HitPart = getClosestPlayer("Rage")
-                if HitPart then
-                    Arguments[3] = getDirection(A_Origin, getPredictedTargetPosition(HitPart, "Rage"))
-
-                    return oldNamecall(unpack(Arguments))
-                end
+        state.Busy = true
+        local ok, hit_part = pcall(getClosestPlayer, "Rage")
+        state.Busy = false
+        if ok and hit_part then
+            if Index == "Target" or Index == "target" then
+                return hit_part
+            elseif Index == "Hit" or Index == "hit" then
+                local predicted = getPredictedTargetPosition(hit_part, "Rage")
+                return predicted and CFrame.new(predicted) or hit_part.CFrame
+            elseif Index == "X" or Index == "x" or Index == "Y" or Index == "y" then
+                return state.Original(self, Index)
+            elseif Index == "UnitRay" then
+                local origin = state.Original(self, "Origin")
+                local hit = state.Original(self, "Hit")
+                return Ray.new(origin, (hit - origin).Unit)
             end
         end
+        return state.Original(self, Index)
     end
-    return oldNamecall(...)
-end))
+    index_state.Original = hookmetamethod(game, "__index", newcclosure(hook_environment.__DauxIndexHandler))
+end
 
-local oldIndex = nil 
-oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
-    if self == Mouse
-        and not checkcaller()
-        and rage_silent_aim_active()
-        and SilentAimSettings.RageSilentAimMethod == "Mouse.Hit/Target"
-        and getClosestPlayer("Rage")
-    then
-        local HitPart = getClosestPlayer("Rage")
-         
-        if Index == "Target" or Index == "target" then 
-            return HitPart
-        elseif Index == "Hit" or Index == "hit" then 
-            local PredictedPosition = getPredictedTargetPosition(HitPart, "Rage")
-            return PredictedPosition and CFrame.new(PredictedPosition) or HitPart.CFrame
-        elseif Index == "X" or Index == "x" then 
-            return self.X 
-        elseif Index == "Y" or Index == "y" then 
-            return self.Y 
-        elseif Index == "UnitRay" then 
-            return Ray.new(self.Origin, (self.Hit - self.Origin).Unit)
-        end
-    end
-
-    return oldIndex(self, Index)
-end))
+end
