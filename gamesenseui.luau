@@ -524,32 +524,52 @@ local Passed, Statement = pcall(function()
 		page.Right.Size = UDim2.new(0.5, -10, 1, -72)
 
 		local bar = utility:RenderObject("Frame", {
-			BackgroundColor3 = Color3.fromRGB(17, 17, 17),
+			BackgroundColor3 = Color3.fromRGB(40, 40, 40),
 			BackgroundTransparency = 0,
-			BorderColor3 = Color3.fromRGB(30, 30, 30),
+			BorderColor3 = Color3.fromRGB(12, 12, 12),
 			BorderSizePixel = 1,
 			Parent = page.Page,
 			Position = UDim2.fromOffset(0, 0),
 			Size = UDim2.new(1, 0, 0, 68),
 			ZIndex = 5
 		})
-		utility:RenderObject("TextLabel", {
-			BackgroundTransparency = 1,
+		local bar_inner = utility:RenderObject("Frame", {
+			BackgroundColor3 = Color3.fromRGB(23, 23, 23),
+			BackgroundTransparency = 0,
+			BorderColor3 = Color3.fromRGB(0, 0, 0),
+			BorderSizePixel = 1,
 			Parent = bar,
-			Position = UDim2.fromOffset(12, 5),
-			Size = UDim2.fromOffset(100, 16),
+			Position = UDim2.fromOffset(1, 1),
+			Size = UDim2.new(1, -2, 1, -2),
+			ZIndex = 5
+		})
+		local bar_title = utility:RenderObject("Frame", {
+			BackgroundColor3 = Color3.fromRGB(23, 23, 23),
+			BackgroundTransparency = 0,
+			BorderSizePixel = 0,
+			Parent = bar_inner,
+			Position = UDim2.fromOffset(8, 2),
+			Size = UDim2.fromOffset(86, 15),
+			ZIndex = 6
+		})
+		utility:RenderObject("TextLabel", {
+			BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+			BackgroundTransparency = 1,
+			Parent = bar_title,
+			Position = UDim2.fromOffset(3, 1),
+			Size = UDim2.new(1, -6, 1, -2),
 			Font = "Code",
 			Text = "Category",
-			TextColor3 = Color3.fromRGB(155, 155, 155),
+			TextColor3 = Color3.fromRGB(205, 205, 205),
 			TextSize = 9,
 			TextXAlignment = "Left",
 			ZIndex = 6
 		})
 		local holder = utility:RenderObject("Frame", {
 			BackgroundTransparency = 1,
-			Parent = bar,
-			Position = UDim2.fromOffset(12, 25),
-			Size = UDim2.new(1, -24, 0, 36),
+			Parent = bar_inner,
+			Position = UDim2.fromOffset(10, 24),
+			Size = UDim2.new(1, -20, 0, 37),
 			ZIndex = 6
 		})
 		utility:RenderObject("UIListLayout", {
@@ -563,8 +583,11 @@ local Passed, Statement = pcall(function()
 			self.Selected = item
 			for _, candidate in ipairs(self.Items) do
 				local active = candidate == item
-				candidate.Button.BackgroundTransparency = 1
-				candidate.Button.BorderSizePixel = 0
+				candidate.Button.BackgroundColor3 = active and Color3.fromRGB(45, 45, 45) or Color3.fromRGB(23, 23, 23)
+				candidate.Button.BackgroundTransparency = 0
+				candidate.Button.BorderColor3 = active and Color3.fromRGB(90, 90, 90) or Color3.fromRGB(12, 12, 12)
+				candidate.Button.BorderSizePixel = 1
+				candidate.Inner.BackgroundColor3 = active and Color3.fromRGB(55, 55, 55) or Color3.fromRGB(23, 23, 23)
 				candidate.Icon.ImageColor3 = active and Color3.fromRGB(235, 235, 235) or Color3.fromRGB(105, 105, 105)
 			end
 		end
@@ -573,26 +596,36 @@ local Passed, Statement = pcall(function()
 			local item = {Name = name}
 			item.Button = utility:RenderObject("TextButton", {
 				AutoButtonColor = false,
-				BackgroundColor3 = Color3.fromRGB(17, 17, 17),
-				BackgroundTransparency = 1,
-				BorderColor3 = Color3.fromRGB(17, 17, 17),
-				BorderSizePixel = 0,
+				BackgroundColor3 = Color3.fromRGB(23, 23, 23),
+				BackgroundTransparency = 0,
+				BorderColor3 = Color3.fromRGB(12, 12, 12),
+				BorderSizePixel = 1,
 				Parent = holder,
-				Size = UDim2.fromOffset(42, 34),
+				Size = UDim2.fromOffset(42, 35),
 				Text = "",
+				ZIndex = 6
+			})
+			item.Inner = utility:RenderObject("Frame", {
+				BackgroundColor3 = Color3.fromRGB(23, 23, 23),
+				BackgroundTransparency = 0,
+				BorderColor3 = Color3.fromRGB(0, 0, 0),
+				BorderSizePixel = 1,
+				Parent = item.Button,
+				Position = UDim2.fromOffset(1, 1),
+				Size = UDim2.new(1, -2, 1, -2),
 				ZIndex = 6
 			})
 			item.Icon = utility:RenderObject("ImageLabel", {
 				BackgroundTransparency = 1,
 				Image = icon or "",
 				ImageColor3 = Color3.fromRGB(150, 150, 150),
-				Parent = item.Button,
-				Position = UDim2.fromOffset(9, 5),
-				Size = UDim2.fromOffset(24, 24),
+				Parent = item.Inner,
+				Position = UDim2.fromOffset(7, 3),
+				Size = UDim2.fromOffset(28, 28),
 				ZIndex = 7
 			})
 			table.insert(self.Items, item)
-			item.Button.MouseButton1Click:Connect(function()
+			utility:CreateConnection(item.Button.MouseButton1Click, function()
 				self:Select(item)
 				if callback then callback(item) end
 			end)
