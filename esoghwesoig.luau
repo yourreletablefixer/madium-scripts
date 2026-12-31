@@ -89,8 +89,6 @@ local SilentAimSettings = {
         ChamsTransparency = 0.5,
         -- World settings
         WorldFogEnabled = false,
-        WorldFogStart = 100,
-        WorldFogEnd = 1000,
         WorldAtmosphereEnabled = false,
         WorldAtmosphereDensity = 0.25,
         WorldAtmosphereHaze = 0,
@@ -140,11 +138,15 @@ local SilentAimSettings = {
     WorldBrightness = 2,
     WorldClockTime = 14,
     WorldAmbient = 1,
+    WorldNightMode = false,
+    WorldExposureEnabled = false,
     WorldFogEnabled = false,
-    WorldFogStart = 100,
-    WorldFogEnd = 1000,
+    WorldFogColor = Color3.fromRGB(192, 192, 192),
     WorldExposure = 1,
     WorldColorCorrectionEnabled = false,
+    WorldModulationEnabled = false,
+    WorldModulationColor = Color3.fromRGB(190, 205, 255),
+    WorldModulationStrength = 0.35,
     WorldTintR = 1,
     WorldTintG = 1,
     WorldTintB = 1,
@@ -154,6 +156,12 @@ local SilentAimSettings = {
     WorldAtmosphereDensity = 0.25,
     WorldAtmosphereHaze = 0,
     WorldAtmosphereGlare = 0,
+    WorldCloudTintEnabled = false,
+    WorldCloudTint = Color3.fromRGB(255, 255, 255),
+    WorldOverlayTransparencyEnabled = false,
+    WorldOverlayTransparency = 0.5,
+    WorldWeatherMode = "Off",
+    WorldWeatherIntensity = 0.5,
     WorldPostEffectsDisabled = false,
     LookCollideEnabled = false,
     LookCollideDistance = 200,
@@ -703,6 +711,8 @@ local WorldLightingOriginal = {
     OutdoorAmbient = WorldLighting.OutdoorAmbient,
     FogStart = WorldLighting.FogStart,
     FogEnd = WorldLighting.FogEnd,
+    FogColor = WorldLighting.FogColor,
+    GlobalShadows = WorldLighting.GlobalShadows,
     EnvironmentDiffuseScale = WorldLighting.EnvironmentDiffuseScale,
     EnvironmentSpecularScale = WorldLighting.EnvironmentSpecularScale,
 }
@@ -762,7 +772,62 @@ local function applyFov()
 end
 local WorldColorCorrection
 local WorldAtmosphere
+local WorldAtmosphereOriginal
+local WorldAtmosphereOwned = false
+local WorldWeatherPart
+local WorldWeatherEmitter
+local WorldWeatherModeApplied
+local WorldWeatherFlash
+local WorldWeatherFlashUntil = 0
+local WorldWeatherNextThunder = 0
+local WorldCloudOriginalColors = {}
+local WorldOverlayOriginalTransparency = {}
+local WorldOverlayConnection
 local DisabledPostEffects = {}
+
+local function setWorldOverlayTransparency()
+    local transparency = math.clamp(SilentAimSettings.WorldOverlayTransparency or 0.5, 0, 1)
+    local function apply(instance)
+        local ancestor = instance.Parent
+        while ancestor and ancestor ~= workspace do
+            if ancestor:IsA("Model") and Players:GetPlayerFromCharacter(ancestor) then
+                return
+            end
+            ancestor = ancestor.Parent
+        end
+        if (instance:IsA("Decal") or instance:IsA("Texture")) and WorldOverlayOriginalTransparency[instance] == nil then
+            WorldOverlayOriginalTransparency[instance] = instance.Transparency
+        end
+        local original = WorldOverlayOriginalTransparency[instance]
+        if original ~= nil and instance.Parent then
+            instance.Transparency = math.max(original, transparency)
+        end
+    end
+
+    if not WorldOverlayConnection then
+        for _, instance in ipairs(workspace:GetDescendants()) do
+            apply(instance)
+        end
+        WorldOverlayConnection = workspace.DescendantAdded:Connect(apply)
+    else
+        for instance in pairs(WorldOverlayOriginalTransparency) do
+            apply(instance)
+        end
+    end
+end
+
+local function restoreWorldOverlayTransparency()
+    if WorldOverlayConnection then
+        WorldOverlayConnection:Disconnect()
+        WorldOverlayConnection = nil
+    end
+    for instance, transparency in pairs(WorldOverlayOriginalTransparency) do
+        if instance.Parent then
+            instance.Transparency = transparency
+        end
+    end
+    table.clear(WorldOverlayOriginalTransparency)
+end
 
 local function applyPostEffectLock()
     if SilentAimSettings.WorldPostEffectsDisabled then
@@ -791,20 +856,31 @@ local function removeWorldEffect(effect)
 end
 
 local function applyWorldEffects()
-    if SilentAimSettings.WorldColorCorrectionEnabled then
+    local correction_enabled = SilentAimSettings.WorldColorCorrectionEnabled or SilentAimSettings.WorldModulationEnabled
+    if correction_enabled then
         if not WorldColorCorrection or not WorldColorCorrection.Parent then
             WorldColorCorrection = Instance.new("ColorCorrectionEffect")
             WorldColorCorrection.Name = "DauxWorldColorCorrection"
             WorldColorCorrection.Parent = WorldLighting
         end
         WorldColorCorrection.Enabled = true
-        WorldColorCorrection.TintColor = Color3.new(
-            math.clamp(SilentAimSettings.WorldTintR or 1, 0, 1),
-            math.clamp(SilentAimSettings.WorldTintG or 1, 0, 1),
-            math.clamp(SilentAimSettings.WorldTintB or 1, 0, 1)
-        )
-        WorldColorCorrection.Saturation = math.clamp(SilentAimSettings.WorldSaturation or 0, -1, 1)
-        WorldColorCorrection.Contrast = math.clamp(SilentAimSettings.WorldContrast or 0, -1, 1)
+        local tint = Color3.new(1, 1, 1)
+        if SilentAimSettings.WorldColorCorrectionEnabled then
+            tint = Color3.new(
+                math.clamp(SilentAimSettings.WorldTintR or 1, 0, 1),
+                math.clamp(SilentAimSettings.WorldTintG or 1, 0, 1),
+                math.clamp(SilentAimSettings.WorldTintB or 1, 0, 1)
+            )
+        end
+        if SilentAimSettings.WorldModulationEnabled then
+            local modulation = SilentAimSettings.WorldModulationColor or Color3.new(1, 1, 1)
+            tint = tint:Lerp(modulation, math.clamp(SilentAimSettings.WorldModulationStrength or 0.35, 0, 1))
+        end
+        WorldColorCorrection.TintColor = tint
+        WorldColorCorrection.Saturation = SilentAimSettings.WorldColorCorrectionEnabled
+            and math.clamp(SilentAimSettings.WorldSaturation or 0, -1, 1) or 0
+        WorldColorCorrection.Contrast = SilentAimSettings.WorldColorCorrectionEnabled
+            and math.clamp(SilentAimSettings.WorldContrast or 0, -1, 1) or 0
     else
         removeWorldEffect(WorldColorCorrection)
         WorldColorCorrection = nil
@@ -812,16 +888,133 @@ local function applyWorldEffects()
 
     if SilentAimSettings.WorldAtmosphereEnabled then
         if not WorldAtmosphere or not WorldAtmosphere.Parent then
-            WorldAtmosphere = Instance.new("Atmosphere")
-            WorldAtmosphere.Name = "DauxWorldAtmosphere"
-            WorldAtmosphere.Parent = WorldLighting
+            WorldAtmosphere = WorldLighting:FindFirstChildOfClass("Atmosphere")
+            WorldAtmosphereOwned = WorldAtmosphere == nil
+            if WorldAtmosphereOwned then
+                WorldAtmosphere = Instance.new("Atmosphere")
+                WorldAtmosphere.Name = "DauxWorldAtmosphere"
+                WorldAtmosphere.Parent = WorldLighting
+            end
+            WorldAtmosphereOriginal = {
+                Density = WorldAtmosphere.Density,
+                Haze = WorldAtmosphere.Haze,
+                Glare = WorldAtmosphere.Glare
+            }
         end
         WorldAtmosphere.Density = math.clamp(SilentAimSettings.WorldAtmosphereDensity or 0, 0, 1)
         WorldAtmosphere.Haze = math.clamp(SilentAimSettings.WorldAtmosphereHaze or 0, 0, 10)
         WorldAtmosphere.Glare = math.clamp(SilentAimSettings.WorldAtmosphereGlare or 0, 0, 10)
     else
-        removeWorldEffect(WorldAtmosphere)
+        if WorldAtmosphere and WorldAtmosphere.Parent then
+            if WorldAtmosphereOwned then
+                WorldAtmosphere:Destroy()
+            elseif WorldAtmosphereOriginal then
+                WorldAtmosphere.Density = WorldAtmosphereOriginal.Density
+                WorldAtmosphere.Haze = WorldAtmosphereOriginal.Haze
+                WorldAtmosphere.Glare = WorldAtmosphereOriginal.Glare
+            end
+        end
         WorldAtmosphere = nil
+        WorldAtmosphereOriginal = nil
+        WorldAtmosphereOwned = false
+    end
+
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    local clouds = terrain and terrain:FindFirstChildOfClass("Clouds")
+    if SilentAimSettings.WorldCloudTintEnabled and clouds then
+        if WorldCloudOriginalColors[clouds] == nil then
+            WorldCloudOriginalColors[clouds] = clouds.Color
+        end
+        clouds.Color = SilentAimSettings.WorldCloudTint or Color3.new(1, 1, 1)
+    end
+    if not SilentAimSettings.WorldCloudTintEnabled then
+        for object, color in pairs(WorldCloudOriginalColors) do
+            if object.Parent then object.Color = color end
+            WorldCloudOriginalColors[object] = nil
+        end
+    end
+end
+
+local function updateWorldWeather()
+    local mode = SilentAimSettings.WorldWeatherMode or "Off"
+    local camera = workspace.CurrentCamera
+    if mode == "Off" or not camera then
+        if WorldWeatherPart then
+            WorldWeatherPart:Destroy()
+            WorldWeatherPart = nil
+            WorldWeatherEmitter = nil
+        end
+        WorldWeatherModeApplied = nil
+        if WorldWeatherFlash then
+            WorldWeatherFlash.Enabled = false
+        end
+        return
+    end
+
+    if not WorldWeatherPart or not WorldWeatherPart.Parent then
+        WorldWeatherPart = Instance.new("Part")
+        WorldWeatherPart.Name = "DauxLocalWeather"
+        WorldWeatherPart.Anchored = true
+        WorldWeatherPart.CanCollide = false
+        WorldWeatherPart.CanQuery = false
+        WorldWeatherPart.CanTouch = false
+        WorldWeatherPart.CastShadow = false
+        WorldWeatherPart.Size = Vector3.new(120, 1, 120)
+        WorldWeatherPart.Transparency = 1
+
+        local attachment = Instance.new("Attachment")
+        attachment.Parent = WorldWeatherPart
+
+        WorldWeatherEmitter = Instance.new("ParticleEmitter")
+        WorldWeatherEmitter.Name = "DauxWeatherParticles"
+        WorldWeatherEmitter.EmissionDirection = Enum.NormalId.Bottom
+        WorldWeatherEmitter.SpreadAngle = Vector2.new(4, 4)
+        WorldWeatherEmitter.Parent = attachment
+        WorldWeatherPart.Parent = workspace
+    end
+
+    if mode ~= WorldWeatherModeApplied then
+        WorldWeatherModeApplied = mode
+        if mode == "Snow" then
+            WorldWeatherEmitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+            WorldWeatherEmitter.Color = ColorSequence.new(Color3.fromRGB(235, 245, 255))
+            WorldWeatherEmitter.Lifetime = NumberRange.new(3, 5)
+            WorldWeatherEmitter.Speed = NumberRange.new(8, 14)
+            WorldWeatherEmitter.Size = NumberSequence.new(0.22)
+            WorldWeatherEmitter.Acceleration = Vector3.new(2, -2, 0)
+            WorldWeatherEmitter.RotSpeed = NumberRange.new(-45, 45)
+        else
+            WorldWeatherEmitter.Texture = "rbxasset://textures/particles/rain_main.dds"
+            WorldWeatherEmitter.Color = ColorSequence.new(Color3.fromRGB(190, 215, 255))
+            WorldWeatherEmitter.Lifetime = NumberRange.new(1, 1.4)
+            WorldWeatherEmitter.Speed = NumberRange.new(75, 95)
+            WorldWeatherEmitter.Size = NumberSequence.new(0.12)
+            WorldWeatherEmitter.Acceleration = Vector3.new(0, 0, 0)
+            WorldWeatherEmitter.RotSpeed = NumberRange.new(0, 0)
+        end
+        WorldWeatherNextThunder = os.clock() + 4
+    end
+
+    local intensity = math.clamp(SilentAimSettings.WorldWeatherIntensity or 0.5, 0, 1)
+    WorldWeatherEmitter.Rate = intensity * (mode == "Snow" and 180 or 500)
+    WorldWeatherPart.CFrame = CFrame.new(camera.CFrame.Position + Vector3.new(0, 45, 0))
+
+    if mode == "Storm" then
+        if not WorldWeatherFlash or not WorldWeatherFlash.Parent then
+            WorldWeatherFlash = Instance.new("ColorCorrectionEffect")
+            WorldWeatherFlash.Name = "DauxWeatherFlash"
+            WorldWeatherFlash.Brightness = 0.45
+            WorldWeatherFlash.Enabled = false
+            WorldWeatherFlash.Parent = WorldLighting
+        end
+        local now = os.clock()
+        if now >= WorldWeatherNextThunder then
+            WorldWeatherFlashUntil = now + 0.12
+            WorldWeatherNextThunder = now + Random.new():NextNumber(6, 15)
+        end
+        WorldWeatherFlash.Enabled = now < WorldWeatherFlashUntil
+    elseif WorldWeatherFlash then
+        WorldWeatherFlash.Enabled = false
     end
 end
 
@@ -834,31 +1027,49 @@ end
 
 local function applyWorldVisuals()
     if SilentAimSettings.FullBrightEnabled then
-        WorldLighting.Brightness = math.max(WorldLighting.Brightness, SilentAimSettings.WorldBrightness or 2)
-        WorldLighting.ClockTime = SilentAimSettings.WorldClockTime or 14
+        WorldLighting.Brightness = math.clamp(SilentAimSettings.WorldBrightness or 2, 0, 10)
         local ambient = math.clamp(SilentAimSettings.WorldAmbient or 1, 0, 1)
         WorldLighting.Ambient = Color3.new(ambient, ambient, ambient)
         WorldLighting.OutdoorAmbient = Color3.new(ambient, ambient, ambient)
+        WorldLighting.GlobalShadows = false
     else
         WorldLighting.Brightness = WorldLightingOriginal.Brightness
-        WorldLighting.ClockTime = WorldLightingOriginal.ClockTime
         WorldLighting.Ambient = WorldLightingOriginal.Ambient
         WorldLighting.OutdoorAmbient = WorldLightingOriginal.OutdoorAmbient
+        WorldLighting.GlobalShadows = WorldLightingOriginal.GlobalShadows
+    end
+
+    if SilentAimSettings.WorldNightMode then
+        WorldLighting.ClockTime = 0
+    elseif SilentAimSettings.FullBrightEnabled then
+        WorldLighting.ClockTime = SilentAimSettings.WorldClockTime or 14
+    else
+        WorldLighting.ClockTime = WorldLightingOriginal.ClockTime
     end
 
     if SilentAimSettings.WorldFogEnabled then
-        WorldLighting.FogStart = SilentAimSettings.WorldFogStart or 100
-        WorldLighting.FogEnd = SilentAimSettings.WorldFogEnd or 1000
+        WorldLighting.FogStart = 0
+        WorldLighting.FogEnd = 1000
+        WorldLighting.FogColor = SilentAimSettings.WorldFogColor or Color3.fromRGB(192, 192, 192)
     else
         WorldLighting.FogStart = WorldLightingOriginal.FogStart
         WorldLighting.FogEnd = WorldLightingOriginal.FogEnd
+        WorldLighting.FogColor = WorldLightingOriginal.FogColor
     end
 
     pcall(function()
-        WorldLighting.ExposureCompensation = SilentAimSettings.WorldExposure or 1
+        WorldLighting.ExposureCompensation = SilentAimSettings.WorldExposureEnabled
+            and math.clamp(SilentAimSettings.WorldExposure or 0, -3, 3)
+            or WorldExposureOriginal
     end)
+    if SilentAimSettings.WorldOverlayTransparencyEnabled and not WorldOverlayConnection then
+        setWorldOverlayTransparency()
+    elseif not SilentAimSettings.WorldOverlayTransparencyEnabled and WorldOverlayConnection then
+        restoreWorldOverlayTransparency()
+    end
     applyWorldEffects()
     applyPostEffectLock()
+    updateWorldWeather()
 end
 
 local function getPlayerForInstance(instance)
@@ -1158,8 +1369,11 @@ local path = load_dependency(
     "gamesenseui.luau"
 )
 local ui_source = path
-if not ui_source:find("CreateCategoryBar", 1, true) and isfile and isfile("gamesenseui.luau") then
-    ui_source = readfile("gamesenseui.luau")
+if isfile and isfile("gamesenseui.luau") then
+    local local_ui_source = readfile("gamesenseui.luau")
+    if local_ui_source:find("CreateCategoryBar", 1, true) then
+        ui_source = local_ui_source
+    end
 end
 local Library = loadstring(ui_source)()
 
@@ -1828,9 +2042,14 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if Toggles.FovEnabled then Toggles.FovEnabled:SetValue(SilentAimSettings.FovEnabled) end
         if Toggles.EQR_FovEnabled then Toggles.EQR_FovEnabled:SetValue(SilentAimSettings.FovEnabled) end
         if Toggles.WorldFullBright then Toggles.WorldFullBright:SetValue(SilentAimSettings.FullBrightEnabled) end
+        if Toggles.WorldNightMode then Toggles.WorldNightMode:SetValue(SilentAimSettings.WorldNightMode) end
+        if Toggles.WorldExposureEnabled then Toggles.WorldExposureEnabled:SetValue(SilentAimSettings.WorldExposureEnabled) end
         if Toggles.WorldFogEnabled then Toggles.WorldFogEnabled:SetValue(SilentAimSettings.WorldFogEnabled) end
         if Toggles.WorldColorCorrection then Toggles.WorldColorCorrection:SetValue(SilentAimSettings.WorldColorCorrectionEnabled) end
         if Toggles.WorldAtmosphere then Toggles.WorldAtmosphere:SetValue(SilentAimSettings.WorldAtmosphereEnabled) end
+        if Toggles.WorldModulation then Toggles.WorldModulation:SetValue(SilentAimSettings.WorldModulationEnabled) end
+        if Toggles.WorldCloudTintEnabled then Toggles.WorldCloudTintEnabled:SetValue(SilentAimSettings.WorldCloudTintEnabled) end
+        if Toggles.WorldOverlayTransparencyEnabled then Toggles.WorldOverlayTransparencyEnabled:SetValue(SilentAimSettings.WorldOverlayTransparencyEnabled) end
         if Options.WorldTint then
             Options.WorldTint:SetValue(Color3.new(
                 SilentAimSettings.WorldTintR or 1,
@@ -1838,6 +2057,22 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
                 SilentAimSettings.WorldTintB or 1
             ))
         end
+        if Options.WorldFogColor then Options.WorldFogColor:SetValue(SilentAimSettings.WorldFogColor) end
+        if Options.WorldModulationColor then Options.WorldModulationColor:SetValue(SilentAimSettings.WorldModulationColor) end
+        if Options.WorldCloudTint then Options.WorldCloudTint:SetValue(SilentAimSettings.WorldCloudTint) end
+        if Options.WorldBrightness then Options.WorldBrightness:SetValue(SilentAimSettings.WorldBrightness) end
+        if Options.WorldClockTime then Options.WorldClockTime:SetValue(SilentAimSettings.WorldClockTime) end
+        if Options.WorldAmbient then Options.WorldAmbient:SetValue(SilentAimSettings.WorldAmbient) end
+        if Options.WorldExposure then Options.WorldExposure:SetValue(SilentAimSettings.WorldExposure) end
+        if Options.WorldSaturation then Options.WorldSaturation:SetValue(SilentAimSettings.WorldSaturation) end
+        if Options.WorldContrast then Options.WorldContrast:SetValue(SilentAimSettings.WorldContrast) end
+        if Options.WorldAtmosphereDensity then Options.WorldAtmosphereDensity:SetValue(SilentAimSettings.WorldAtmosphereDensity) end
+        if Options.WorldAtmosphereHaze then Options.WorldAtmosphereHaze:SetValue(SilentAimSettings.WorldAtmosphereHaze) end
+        if Options.WorldAtmosphereGlare then Options.WorldAtmosphereGlare:SetValue(SilentAimSettings.WorldAtmosphereGlare) end
+        if Options.WorldModulationStrength then Options.WorldModulationStrength:SetValue(SilentAimSettings.WorldModulationStrength) end
+        if Options.WorldOverlayTransparency then Options.WorldOverlayTransparency:SetValue(SilentAimSettings.WorldOverlayTransparency) end
+        if Options.WorldWeatherMode then Options.WorldWeatherMode:SetValue(SilentAimSettings.WorldWeatherMode) end
+        if Options.WorldWeatherIntensity then Options.WorldWeatherIntensity:SetValue(SilentAimSettings.WorldWeatherIntensity) end
         if Options.TriggerBotDelay then Options.TriggerBotDelay:SetValue(SilentAimSettings.TriggerBotDelay) end
         if Options.TriggerBotHitChance then Options.TriggerBotHitChance:SetValue(SilentAimSettings.TriggerBotHitChance) end
         if Options.TriggerBotSeed then Options.TriggerBotSeed:SetValue(SilentAimSettings.TriggerBotSeed) end
@@ -2043,6 +2278,7 @@ local autoerad_loaded, autoerad_error = pcall(load_autoerad_core)
 local ExternalTab = Window:AddTab("Extras", Library.Icons.user)
 local AutoEradSubtab = ExternalTab:AddSubtab("Auto Erad")
 local ESPSubtab = VisualsTab:AddSubtab("ESP")
+local function create_world_ui()
 local WorldTab = Window:AddTab("World", Library.Icons.pallet)
 local WorldGeneral = WorldTab:AddSubtab("Visuals")
 local WorldLightingGroup = WorldGeneral:AddGroup("Lighting", Library.Icons.pallet)
@@ -2053,27 +2289,45 @@ local world_fullbright = WorldLightingGroup:AddCheckbox({Name = "Full Bright", D
 end})
 Toggles.WorldFullBright = bind_control(Toggles, "WorldFullBright", world_fullbright, SilentAimSettings.FullBrightEnabled)
 WorldLightingGroup:AddKeybind({Name = "Full Bright key", Default = nil, Mode = "Toggle", Callback = function()
-    SilentAimSettings.FullBrightEnabled = not SilentAimSettings.FullBrightEnabled
-    if Toggles.WorldFullBright then Toggles.WorldFullBright.Value = SilentAimSettings.FullBrightEnabled end
-    applyWorldVisuals()
+    if Toggles.WorldFullBright then
+        Toggles.WorldFullBright:SetValue(not SilentAimSettings.FullBrightEnabled)
+    else
+        SilentAimSettings.FullBrightEnabled = not SilentAimSettings.FullBrightEnabled
+        applyWorldVisuals()
+    end
 end})
 
-WorldLightingGroup:AddSlider({Name = "Brightness", Description = "Local scene brightness used by Full Bright.", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(value)
+local world_night_mode = WorldLightingGroup:AddCheckbox({Name = "Night Mode", Description = "Sets the local time of day to midnight.", Default = SilentAimSettings.WorldNightMode, Flag = "world_night_mode", Callback = function(value)
+    SilentAimSettings.WorldNightMode = value
+    applyWorldVisuals()
+end})
+Toggles.WorldNightMode = bind_control(Toggles, "WorldNightMode", world_night_mode, SilentAimSettings.WorldNightMode)
+
+local world_brightness = WorldLightingGroup:AddSlider({Name = "Brightness", Description = "Local scene brightness used by Full Bright.", Min = 0, Max = 10, Default = SilentAimSettings.WorldBrightness, Decimals = 1, Flag = "world_brightness", Callback = function(value)
     SilentAimSettings.WorldBrightness = value
     applyWorldVisuals()
 end})
-WorldLightingGroup:AddSlider({Name = "Clock Time", Description = "Local time of day used by Full Bright.", Min = 0, Max = 24, Default = SilentAimSettings.WorldClockTime, Decimals = 1, Flag = "world_clock_time", Callback = function(value)
+Options.WorldBrightness = bind_control(Options, "WorldBrightness", world_brightness, SilentAimSettings.WorldBrightness)
+local world_clock_time = WorldLightingGroup:AddSlider({Name = "Clock Time", Description = "Local time of day used by Full Bright.", Min = 0, Max = 24, Default = SilentAimSettings.WorldClockTime, Decimals = 1, Flag = "world_clock_time", Callback = function(value)
     SilentAimSettings.WorldClockTime = value
     applyWorldVisuals()
 end})
-WorldLightingGroup:AddSlider({Name = "Ambient", Description = "Ambient and outdoor ambient light strength.", Min = 0, Max = 1, Default = SilentAimSettings.WorldAmbient, Decimals = 2, Flag = "world_ambient", Callback = function(value)
+Options.WorldClockTime = bind_control(Options, "WorldClockTime", world_clock_time, SilentAimSettings.WorldClockTime)
+local world_ambient = WorldLightingGroup:AddSlider({Name = "Ambient", Description = "Ambient and outdoor ambient light strength.", Min = 0, Max = 1, Default = SilentAimSettings.WorldAmbient, Decimals = 2, Flag = "world_ambient", Callback = function(value)
     SilentAimSettings.WorldAmbient = value
     applyWorldVisuals()
 end})
-WorldLightingGroup:AddSlider({Name = "Exposure", Description = "Local exposure compensation for the camera.", Min = -3, Max = 3, Default = SilentAimSettings.WorldExposure, Decimals = 2, Flag = "world_exposure", Callback = function(value)
+Options.WorldAmbient = bind_control(Options, "WorldAmbient", world_ambient, SilentAimSettings.WorldAmbient)
+local world_exposure = WorldLightingGroup:AddCheckbox({Name = "Exposure Override", Description = "Overrides local exposure compensation while enabled.", Default = SilentAimSettings.WorldExposureEnabled, Flag = "world_exposure_enabled", Callback = function(value)
+    SilentAimSettings.WorldExposureEnabled = value
+    applyWorldVisuals()
+end})
+Toggles.WorldExposureEnabled = bind_control(Toggles, "WorldExposureEnabled", world_exposure, SilentAimSettings.WorldExposureEnabled)
+local world_exposure_value = WorldLightingGroup:AddSlider({Name = "Exposure", Description = "Exposure affects the rendered world, including glow, skins, and sky.", Min = -3, Max = 3, Default = SilentAimSettings.WorldExposure, Decimals = 2, Flag = "world_exposure", Callback = function(value)
     SilentAimSettings.WorldExposure = value
     applyWorldVisuals()
 end})
+Options.WorldExposure = bind_control(Options, "WorldExposure", world_exposure_value, SilentAimSettings.WorldExposure)
 
 local WorldPostGroup = WorldGeneral:AddGroup("Post Processing", Library.Icons.pallet)
 local world_disable_post = WorldPostGroup:AddCheckbox({Name = "Disable Game Post Effects", Description = "Disables existing Bloom, Blur, DepthOfField, SunRays, and other post effects while enabled.", Default = SilentAimSettings.WorldPostEffectsDisabled, Flag = "world_disable_post_effects", Callback = function(value)
@@ -2093,14 +2347,16 @@ local world_tint = WorldPostGroup:AddColorPicker({Name = "World Tint", Default =
     applyWorldVisuals()
 end})
 Options.WorldTint = bind_control(Options, "WorldTint", world_tint, Color3.new(SilentAimSettings.WorldTintR or 1, SilentAimSettings.WorldTintG or 1, SilentAimSettings.WorldTintB or 1))
-WorldPostGroup:AddSlider({Name = "Saturation", Description = "Color intensity applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldSaturation, Decimals = 2, Flag = "world_saturation", Callback = function(value)
+local world_saturation = WorldPostGroup:AddSlider({Name = "Saturation", Description = "Color intensity applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldSaturation, Decimals = 2, Flag = "world_saturation", Callback = function(value)
     SilentAimSettings.WorldSaturation = value
     applyWorldVisuals()
 end})
-WorldPostGroup:AddSlider({Name = "Contrast", Description = "Local contrast applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldContrast, Decimals = 2, Flag = "world_contrast", Callback = function(value)
+Options.WorldSaturation = bind_control(Options, "WorldSaturation", world_saturation, SilentAimSettings.WorldSaturation)
+local world_contrast = WorldPostGroup:AddSlider({Name = "Contrast", Description = "Local contrast applied by the correction profile.", Min = -1, Max = 1, Default = SilentAimSettings.WorldContrast, Decimals = 2, Flag = "world_contrast", Callback = function(value)
     SilentAimSettings.WorldContrast = value
     applyWorldVisuals()
 end})
+Options.WorldContrast = bind_control(Options, "WorldContrast", world_contrast, SilentAimSettings.WorldContrast)
 
 local WorldAtmosphereGroup = WorldGeneral:AddGroup("Atmosphere", Library.Icons.ghost)
 local world_atmosphere = WorldAtmosphereGroup:AddCheckbox({Name = "Custom Atmosphere", Description = "Adds a local atmosphere effect without modifying the game source.", Default = SilentAimSettings.WorldAtmosphereEnabled, Flag = "world_atmosphere", Callback = function(value)
@@ -2108,33 +2364,90 @@ local world_atmosphere = WorldAtmosphereGroup:AddCheckbox({Name = "Custom Atmosp
     applyWorldVisuals()
 end})
 Toggles.WorldAtmosphere = bind_control(Toggles, "WorldAtmosphere", world_atmosphere, SilentAimSettings.WorldAtmosphereEnabled)
-WorldAtmosphereGroup:AddSlider({Name = "Density", Min = 0, Max = 1, Default = SilentAimSettings.WorldAtmosphereDensity, Decimals = 2, Flag = "world_atmosphere_density", Callback = function(value)
+local world_atmosphere_density = WorldAtmosphereGroup:AddSlider({Name = "Density", Min = 0, Max = 1, Default = SilentAimSettings.WorldAtmosphereDensity, Decimals = 2, Flag = "world_atmosphere_density", Callback = function(value)
     SilentAimSettings.WorldAtmosphereDensity = value
     applyWorldVisuals()
 end})
-WorldAtmosphereGroup:AddSlider({Name = "Haze", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereHaze, Decimals = 2, Flag = "world_atmosphere_haze", Callback = function(value)
+Options.WorldAtmosphereDensity = bind_control(Options, "WorldAtmosphereDensity", world_atmosphere_density, SilentAimSettings.WorldAtmosphereDensity)
+local world_atmosphere_haze = WorldAtmosphereGroup:AddSlider({Name = "Haze", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereHaze, Decimals = 2, Flag = "world_atmosphere_haze", Callback = function(value)
     SilentAimSettings.WorldAtmosphereHaze = value
     applyWorldVisuals()
 end})
-WorldAtmosphereGroup:AddSlider({Name = "Glare", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereGlare, Decimals = 2, Flag = "world_atmosphere_glare", Callback = function(value)
+Options.WorldAtmosphereHaze = bind_control(Options, "WorldAtmosphereHaze", world_atmosphere_haze, SilentAimSettings.WorldAtmosphereHaze)
+local world_atmosphere_glare = WorldAtmosphereGroup:AddSlider({Name = "Glare", Min = 0, Max = 10, Default = SilentAimSettings.WorldAtmosphereGlare, Decimals = 2, Flag = "world_atmosphere_glare", Callback = function(value)
     SilentAimSettings.WorldAtmosphereGlare = value
     applyWorldVisuals()
 end})
+Options.WorldAtmosphereGlare = bind_control(Options, "WorldAtmosphereGlare", world_atmosphere_glare, SilentAimSettings.WorldAtmosphereGlare)
 
 local WorldFogGroup = WorldGeneral:AddGroup("Fog", Library.Icons.ghost)
-local world_fog = WorldFogGroup:AddCheckbox({Name = "Custom Fog", Description = "Overrides the local fog start and end distances.", Default = SilentAimSettings.WorldFogEnabled, Flag = "world_fog_enabled", Callback = function(value)
+local world_fog = WorldFogGroup:AddCheckbox({Name = "Custom Fog", Description = "Applies fog across the map using the selected color.", Default = SilentAimSettings.WorldFogEnabled, Flag = "world_fog_enabled", Callback = function(value)
     SilentAimSettings.WorldFogEnabled = value
     applyWorldVisuals()
 end})
 Toggles.WorldFogEnabled = bind_control(Toggles, "WorldFogEnabled", world_fog, SilentAimSettings.WorldFogEnabled)
-WorldFogGroup:AddSlider({Name = "Fog Start", Description = "Distance at which world fog begins.", Min = 0, Max = 5000, Default = SilentAimSettings.WorldFogStart, Rounding = 0, Flag = "world_fog_start", Callback = function(value)
-    SilentAimSettings.WorldFogStart = value
+local world_fog_color = WorldFogGroup:AddColorPicker({Name = "Fog Color", Default = SilentAimSettings.WorldFogColor, Flag = "world_fog_color", Callback = function(value)
+    SilentAimSettings.WorldFogColor = value
     applyWorldVisuals()
 end})
-WorldFogGroup:AddSlider({Name = "Fog End", Description = "Distance at which world fog reaches full density.", Min = 1, Max = 10000, Default = SilentAimSettings.WorldFogEnd, Rounding = 0, Flag = "world_fog_end", Callback = function(value)
-    SilentAimSettings.WorldFogEnd = value
+Options.WorldFogColor = bind_control(Options, "WorldFogColor", world_fog_color, SilentAimSettings.WorldFogColor)
+
+local WorldModulationGroup = WorldGeneral:AddGroup("World Modulation", Library.Icons.pallet)
+WorldModulationGroup:AddLabel("Color grading tints the rendered scene and existing sky; Roblox has no isolated tint property for a Sky.")
+local world_modulation = WorldModulationGroup:AddCheckbox({Name = "World Modulation", Description = "Applies a local color grade to map surfaces and the existing sky.", Default = SilentAimSettings.WorldModulationEnabled, Flag = "world_modulation_enabled", Callback = function(value)
+    SilentAimSettings.WorldModulationEnabled = value
     applyWorldVisuals()
 end})
+Toggles.WorldModulation = bind_control(Toggles, "WorldModulation", world_modulation, SilentAimSettings.WorldModulationEnabled)
+local world_modulation_color = WorldModulationGroup:AddColorPicker({Name = "Modulation Color", Default = SilentAimSettings.WorldModulationColor, Flag = "world_modulation_color", Callback = function(value)
+    SilentAimSettings.WorldModulationColor = value
+    applyWorldVisuals()
+end})
+Options.WorldModulationColor = bind_control(Options, "WorldModulationColor", world_modulation_color, SilentAimSettings.WorldModulationColor)
+local world_modulation_strength = WorldModulationGroup:AddSlider({Name = "Modulation Strength", Min = 0, Max = 1, Default = SilentAimSettings.WorldModulationStrength, Decimals = 2, Flag = "world_modulation_strength", Callback = function(value)
+    SilentAimSettings.WorldModulationStrength = value
+    applyWorldVisuals()
+end})
+Options.WorldModulationStrength = bind_control(Options, "WorldModulationStrength", world_modulation_strength, SilentAimSettings.WorldModulationStrength)
+local world_cloud_tint_enabled = WorldModulationGroup:AddCheckbox({Name = "Tint Clouds", Description = "Colors Terrain clouds when the map has a Clouds instance.", Default = SilentAimSettings.WorldCloudTintEnabled, Flag = "world_cloud_tint_enabled", Callback = function(value)
+    SilentAimSettings.WorldCloudTintEnabled = value
+    applyWorldVisuals()
+end})
+Toggles.WorldCloudTintEnabled = bind_control(Toggles, "WorldCloudTintEnabled", world_cloud_tint_enabled, SilentAimSettings.WorldCloudTintEnabled)
+local world_cloud_tint = WorldModulationGroup:AddColorPicker({Name = "Cloud Color", Default = SilentAimSettings.WorldCloudTint, Flag = "world_cloud_tint", Callback = function(value)
+    SilentAimSettings.WorldCloudTint = value
+    applyWorldVisuals()
+end})
+Options.WorldCloudTint = bind_control(Options, "WorldCloudTint", world_cloud_tint, SilentAimSettings.WorldCloudTint)
+
+local WorldOverlayGroup = WorldGeneral:AddGroup("Overlay Transparency", Library.Icons.ghost)
+local world_overlay_enabled = WorldOverlayGroup:AddCheckbox({Name = "Fade Decals and Textures", Description = "Applies local transparency to workspace decals/textures and restores their original values when disabled.", Default = SilentAimSettings.WorldOverlayTransparencyEnabled, Flag = "world_overlay_enabled", Callback = function(value)
+    SilentAimSettings.WorldOverlayTransparencyEnabled = value
+    applyWorldVisuals()
+end})
+Toggles.WorldOverlayTransparencyEnabled = bind_control(Toggles, "WorldOverlayTransparencyEnabled", world_overlay_enabled, SilentAimSettings.WorldOverlayTransparencyEnabled)
+local world_overlay_transparency = WorldOverlayGroup:AddSlider({Name = "Overlay Transparency", Min = 0, Max = 1, Default = SilentAimSettings.WorldOverlayTransparency, Decimals = 2, Flag = "world_overlay_transparency", Callback = function(value)
+    SilentAimSettings.WorldOverlayTransparency = value
+    if SilentAimSettings.WorldOverlayTransparencyEnabled then
+        setWorldOverlayTransparency()
+    end
+end})
+Options.WorldOverlayTransparency = bind_control(Options, "WorldOverlayTransparency", world_overlay_transparency, SilentAimSettings.WorldOverlayTransparency)
+
+local WorldWeatherGroup = WorldGeneral:AddGroup("Weather", Library.Icons.ghost)
+WorldWeatherGroup:AddLabel("Storm uses local rain particles and brief lightning flashes.")
+local world_weather_mode = WorldWeatherGroup:AddDropdown({Name = "Weather Mode", Items = {"Off", "Rain", "Snow", "Storm"}, Default = SilentAimSettings.WorldWeatherMode, Flag = "world_weather_mode", Callback = function(value)
+    SilentAimSettings.WorldWeatherMode = value
+    updateWorldWeather()
+end})
+Options.WorldWeatherMode = bind_control(Options, "WorldWeatherMode", world_weather_mode, SilentAimSettings.WorldWeatherMode)
+local world_weather_intensity = WorldWeatherGroup:AddSlider({Name = "Weather Intensity", Min = 0, Max = 1, Default = SilentAimSettings.WorldWeatherIntensity, Decimals = 2, Flag = "world_weather_intensity", Callback = function(value)
+    SilentAimSettings.WorldWeatherIntensity = value
+    updateWorldWeather()
+end})
+Options.WorldWeatherIntensity = bind_control(Options, "WorldWeatherIntensity", world_weather_intensity, SilentAimSettings.WorldWeatherIntensity)
+end
+create_world_ui()
 
 local function get_runtime_value(name)
     local runtime_environment = (getgenv and getgenv()) or _G
@@ -2159,9 +2472,11 @@ local esp = {
     CornerBox = false,
     Name = true,
     TeamText = false,
+    TeamColor = Color3.fromRGB(190, 205, 215),
     Weapon = false,
     Health = true,
     HealthText = false,
+    HealthTextColor = Color3.fromRGB(255, 255, 255),
     Distance = true,
     Tracer = false,
     Skeleton = false,
@@ -2203,6 +2518,7 @@ local function esp_entry(player)
         box = esp_object("Square"),
         name = esp_object("Text"),
         distance = esp_object("Text"),
+        health_text = esp_object("Text"),
         team = esp_object("Text"),
         weapon = esp_object("Text"),
         health = esp_object("Line"),
@@ -2408,7 +2724,7 @@ local function update_esp_entry(player, entry)
         entry.team.Position = Vector2.new(center.X, top - esp.TextSize * 2 - 4)
         entry.team.Text = player.Team and player.Team.Name or "Neutral"
         entry.team.Size = esp.TextSize - 2
-        entry.team.Color = esp.NameColor
+        entry.team.Color = esp.TeamColor
     end
     if esp.Weapon then
         local tool = character:FindFirstChildOfClass("Tool")
@@ -2425,18 +2741,20 @@ local function update_esp_entry(player, entry)
         entry.distance.Size = esp.TextSize - 1
         entry.distance.Color = esp.DistanceColor
     end
-    if esp.Health then
+    if esp.Health or esp.HealthText then
         local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
-        entry.health.Visible = true
-        entry.health.From = Vector2.new(left - 5, top + height)
-        entry.health.To = Vector2.new(left - 5, top + height - height * ratio)
-        entry.health.Color = Color3.fromRGB(255 * (1 - ratio), 255 * ratio, 80)
+        if esp.Health then
+            entry.health.Visible = true
+            entry.health.From = Vector2.new(left - 5, top + height)
+            entry.health.To = Vector2.new(left - 5, top + height - height * ratio)
+            entry.health.Color = Color3.fromRGB(255 * (1 - ratio), 255 * ratio, 80)
+        end
         if esp.HealthText then
-            entry.distance.Visible = true
-            entry.distance.Position = Vector2.new(left - 22, top + height - height * ratio)
-            entry.distance.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
-            entry.distance.Size = esp.TextSize - 1
-            entry.distance.Color = entry.health.Color
+            entry.health_text.Visible = true
+            entry.health_text.Position = Vector2.new(left - 22, top + height - height * ratio)
+            entry.health_text.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
+            entry.health_text.Size = esp.TextSize - 1
+            entry.health_text.Color = esp.HealthTextColor
         end
     end
     if esp.Skeleton then
@@ -2471,20 +2789,6 @@ local function update_esp_entry(player, entry)
     end
 end
 
-local function esp_should_collect(player)
-    local character = player.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local head = character and character:FindFirstChild("Head")
-    if not character or not humanoid or humanoid.Health <= 0 or not root or not head then
-        return true
-    end
-    if esp.OffscreenArrows then return false end
-    local _, root_visible = Camera:WorldToViewportPoint(root.Position)
-    local _, head_visible = Camera:WorldToViewportPoint(head.Position)
-    return not root_visible and not head_visible
-end
-
 local esp_group = ESPSubtab:AddGroup("Player ESP", Library.Icons.user)
 add_unbound_checkbox(esp_group, "Enable ESP", "daux_esp_enabled", esp.Enabled, function(v) esp.Enabled = v end)
 add_unbound_checkbox(esp_group, "Box", "daux_esp_box", esp.Box, function(v) esp.Box = v end)
@@ -2514,6 +2818,8 @@ esp_group:AddSlider({Name = "Rainbow Speed", Min = 0.1, Max = 5, Default = esp.R
 esp_group:AddSlider({Name = "Skeleton Thickness", Min = 1, Max = 4, Default = esp.SkeletonThickness, Rounding = 0, Flag = "daux_esp_skeleton_thickness", Callback = function(v) esp.SkeletonThickness = v end})
 esp_group:AddDropdown({Name = "Tracer Origin", Items = {"Bottom", "Center", "Top"}, Default = esp.TracerOrigin, Flag = "daux_esp_tracer_origin", Callback = function(v) esp.TracerOrigin = v end})
 esp_group:AddColorPicker({Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end})
+esp_group:AddColorPicker({Name = "Team Color", Default = esp.TeamColor, Flag = "daux_esp_team_color", Callback = function(v) esp.TeamColor = v end})
+esp_group:AddColorPicker({Name = "Health Text Color", Default = esp.HealthTextColor, Flag = "daux_esp_health_text_color", Callback = function(v) esp.HealthTextColor = v end})
 esp_group:AddColorPicker({Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end})
 esp_group:AddColorPicker({Name = "Behind Wall Color", Default = esp.ChamsBehindColor, Flag = "daux_esp_behind_chams_color", Callback = function(v) esp.ChamsBehindColor = v end})
 esp_group:AddColorPicker({Name = "Glow Color", Default = esp.ChamsGlowColor, Flag = "daux_esp_glow_color", Callback = function(v) esp.ChamsGlowColor = v end})
@@ -2530,12 +2836,7 @@ RunService.RenderStepped:Connect(function()
     end
     for _, player in ipairs(GetPlayers(Players)) do
         if player ~= LocalPlayer then
-            local entry = esp_entries[player]
-            if esp_should_collect(player) then
-                if entry then remove_esp_entry(player) end
-            else
-                update_esp_entry(player, entry or esp_entry(player))
-            end
+            update_esp_entry(player, esp_entries[player] or esp_entry(player))
         end
     end
 end)
