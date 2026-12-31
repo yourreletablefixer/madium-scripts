@@ -35,6 +35,7 @@ local SilentAimSettings = {
     RagePrediction = false,
     RagePredictionAmount = 0.165,
     WallbangEnabled = false,
+    UniversalWallbangerEnabled = false,
     WallbangMode = "Hybrid", -- "FilterIgnore" | "DirectionOnly" | "Hybrid"
     WallbangMaxWallThickness = 4,
     WallbangMaxSteps = 4,
@@ -1484,6 +1485,16 @@ RageAim:AddCheckbox({Name = "Experimental Wallbang", Default = SilentAimSettings
     SilentAimSettings.WallbangEnabled = value
     table.clear(WallbangCache)
 end})
+local universal_wallbanger = RageAim:AddCheckbox({
+    Name = "Universal Wallbanger (might not work)",
+    Description = "Spoofs direct Workspace:Raycast results toward the current Rage target. Custom projectile handlers may reject it.",
+    Default = SilentAimSettings.UniversalWallbangerEnabled,
+    Flag = "UniversalWallbangerEnabled",
+    Callback = function(value)
+        SilentAimSettings.UniversalWallbangerEnabled = value
+    end,
+})
+Toggles.UniversalWallbangerEnabled = bind_control(Toggles, "UniversalWallbangerEnabled", universal_wallbanger, SilentAimSettings.UniversalWallbangerEnabled)
 RageAim:AddDropdown({Name = "Wallbang Mode", Items = {"Hybrid", "FilterIgnore", "DirectionOnly"}, Default = SilentAimSettings.WallbangMode, Flag = "WallbangMode", Callback = function(value)
     SilentAimSettings.WallbangMode = value
 end})
@@ -1715,6 +1726,7 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         if not ok then warn("[Config] load failed: " .. tostring(err)); return end
         if Toggles.LegitEnabled then Toggles.LegitEnabled:SetValue(SilentAimSettings.LegitEnabled) end
         if Toggles.RageEnabled then Toggles.RageEnabled:SetValue(SilentAimSettings.RageEnabled) end
+        if Toggles.UniversalWallbangerEnabled then Toggles.UniversalWallbangerEnabled:SetValue(SilentAimSettings.UniversalWallbangerEnabled) end
         if Toggles.TriggerBotEnabled then Toggles.TriggerBotEnabled:SetValue(SilentAimSettings.TriggerBotEnabled) end
         if Toggles.AutomaticFireEnabled then Toggles.AutomaticFireEnabled:SetValue(SilentAimSettings.AutomaticFireEnabled) end
         if Toggles.AutomaticFireStopOnTargetChange then Toggles.AutomaticFireStopOnTargetChange:SetValue(SilentAimSettings.AutomaticFireStopOnTargetChange) end
@@ -2786,6 +2798,26 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
     local RageActive = rage_silent_aim_active()
     if RageActive and self == workspace and not checkcaller() and chance == true and not WallbangResolving then
         local SelectedMethod = SilentAimSettings.RageSilentAimMethod
+
+        -- Generic fallback: direct Workspace:Raycast consumers receive a
+        -- fabricated target result. Custom FastCast/RayHandler paths may reject it.
+        if Method == "Raycast"
+            and SilentAimSettings.UniversalWallbangerEnabled
+            and ValidateArguments(Arguments, ExpectedArguments.Raycast)
+        then
+            local hit_part = getClosestPlayer("Rage")
+            if hit_part then
+                local origin = Arguments[2]
+                return {
+                    Instance = hit_part,
+                    Position = hit_part.Position,
+                    Distance = (hit_part.Position - origin).Magnitude,
+                    Material = hit_part.Material,
+                    Normal = Vector3.zero,
+                }
+            end
+        end
+
         if Method == "FindPartOnRayWithIgnoreList" and SelectedMethod == Method then
             if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
                 local A_Ray = Arguments[2]
