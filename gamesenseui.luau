@@ -2437,7 +2437,8 @@ local Passed, Statement = pcall(function()
 							Parent = Open_Outline_Frame,
 							Position = UDim2.new(0, 2, 0, 2),
 							Size = UDim2.new(0, 152, 0, 152),
-							ZIndex = 6
+							ZIndex = 6,
+							Active = true
 						})
 						--
 						local Hue_Picker_Outline = utility:RenderObject("Frame", {
@@ -2448,7 +2449,8 @@ local Passed, Statement = pcall(function()
 							Parent = Open_Outline_Frame,
 							Position = UDim2.new(1, -19, 0, 2),
 							Size = UDim2.new(0, 17, 0, 152),
-							ZIndex = 6
+							ZIndex = 6,
+							Active = true
 						})
 						--
 						local Transparency_Picker_Outline = utility:RenderObject("Frame", {
@@ -2463,15 +2465,112 @@ local Passed, Statement = pcall(function()
 						})
 						-- //
 						local ValSat_Picker_Color = utility:RenderObject("Frame", {
-							BackgroundColor3 = Color3.fromRGB(255, 12, 12),
+							BackgroundColor3 = Color3.fromRGB(255, 0, 0),
 							BackgroundTransparency = 0,
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
 							BorderSizePixel = 0,
 							Parent = ValSat_Picker_Outline,
 							Position = UDim2.new(0, 1, 0, 1),
 							Size = UDim2.new(1, -2, 1, -2),
-							ZIndex = 6
+							ZIndex = 6,
+							Active = true
 						})
+						local ValSat_White = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BackgroundTransparency = 0,
+							BorderSizePixel = 0,
+							Parent = ValSat_Picker_Color,
+							Size = UDim2.new(1, 0, 1, 0),
+							ZIndex = 7
+						})
+						utility:RenderObject("UIGradient", {
+							Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 255, 255)),
+							Transparency = NumberSequence.new({
+								NumberSequenceKeypoint.new(0, 0),
+								NumberSequenceKeypoint.new(1, 1)
+							}),
+							Rotation = 0,
+							Parent = ValSat_White
+						})
+						local ValSat_Black = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+							BackgroundTransparency = 0,
+							BorderSizePixel = 0,
+							Parent = ValSat_Picker_Color,
+							Size = UDim2.new(1, 0, 1, 0),
+							ZIndex = 8
+						})
+						utility:RenderObject("UIGradient", {
+							Color = ColorSequence.new(Color3.fromRGB(0, 0, 0), Color3.fromRGB(0, 0, 0)),
+							Transparency = NumberSequence.new({
+								NumberSequenceKeypoint.new(0, 1),
+								NumberSequenceKeypoint.new(1, 0)
+							}),
+							Rotation = 90,
+							Parent = ValSat_Black
+						})
+						local ValSat_Marker = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BackgroundTransparency = 1,
+							BorderColor3 = Color3.fromRGB(255, 255, 255),
+							BorderSizePixel = 1,
+							Parent = ValSat_Picker_Color,
+							Size = UDim2.new(0, 6, 0, 6),
+							ZIndex = 9
+						})
+						local Hue_Picker_Color = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BorderSizePixel = 0,
+							Parent = Hue_Picker_Outline,
+							Position = UDim2.new(0, 1, 0, 1),
+							Size = UDim2.new(1, -2, 1, -2),
+							ZIndex = 7,
+							Active = true
+						})
+						utility:RenderObject("UIGradient", {
+							Color = ColorSequence.new({
+								ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+								ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 0, 255)),
+								ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 0, 255)),
+								ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 255)),
+								ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 255, 0)),
+								ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 255, 0)),
+								ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0))
+							}),
+							Rotation = 90,
+							Parent = Hue_Picker_Color
+						})
+						local Hue_Marker = utility:RenderObject("Frame", {
+							BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+							BorderColor3 = Color3.fromRGB(0, 0, 0),
+							BorderSizePixel = 1,
+							Parent = Hue_Picker_Color,
+							Position = UDim2.new(0, -1, 0, 0),
+							Size = UDim2.new(1, 2, 0, 3),
+							ZIndex = 9
+						})
+
+						local hue, saturation, value = Color3.toHSV(Content.State)
+						local dragging
+						local function refresh_picker()
+							local color = Color3.fromHSV(hue, 1, 1)
+							ValSat_Picker_Color.BackgroundColor3 = color
+							ValSat_Marker.Position = UDim2.new(saturation, -3, 1 - value, -3)
+							Hue_Marker.Position = UDim2.new(0, -1, hue, -1)
+						end
+						local function update_picker()
+							local mouse = utility:MouseLocation()
+							if dragging == "sv" then
+								saturation = math.clamp((mouse.X - ValSat_Picker_Color.AbsolutePosition.X) / ValSat_Picker_Color.AbsoluteSize.X, 0, 1)
+								value = 1 - math.clamp((mouse.Y - ValSat_Picker_Color.AbsolutePosition.Y) / ValSat_Picker_Color.AbsoluteSize.Y, 0, 1)
+							elseif dragging == "hue" then
+								hue = math.clamp((mouse.Y - Hue_Picker_Color.AbsolutePosition.Y) / Hue_Picker_Color.AbsoluteSize.Y, 0, 1)
+							end
+							local color = Color3.fromHSV(hue, saturation, value)
+							Content:Set(color)
+							refresh_picker()
+						end
+						refresh_picker()
 						--
 						do -- // Functions
 							function Content.Content:Close()
@@ -2492,6 +2591,11 @@ local Passed, Statement = pcall(function()
 							end
 							--
 							function Content.Content:Refresh(state)
+								if state then
+									Content.State = state
+									hue, saturation, value = Color3.toHSV(state)
+									refresh_picker()
+								end
 							end
 						end
 						--
@@ -2499,6 +2603,28 @@ local Passed, Statement = pcall(function()
 						Content.Section.Content = Content.Content
 						--
 						do -- // Connections
+							utility:CreateConnection(ValSat_Picker_Outline.InputBegan, function(Input)
+								if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+									dragging = "sv"
+									update_picker()
+								end
+							end)
+							utility:CreateConnection(Hue_Picker_Outline.InputBegan, function(Input)
+								if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+									dragging = "hue"
+									update_picker()
+								end
+							end)
+							utility:CreateConnection(uis.InputChanged, function(Input)
+								if dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
+									update_picker()
+								end
+							end)
+							utility:CreateConnection(uis.InputEnded, function(Input)
+								if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+									dragging = nil
+								end
+							end)
 							InputCheck = utility:CreateConnection(uis.InputBegan, function(Input)
 								if Content.Content.Open and Input.UserInputType == Enum.UserInputType.MouseButton1 then
 									local Mouse = utility:MouseLocation()
