@@ -1854,6 +1854,7 @@ if type(feature_environment.Invis_Enable) ~= "function" or type(feature_environm
     feature_environment.Invis_Enable = feature_environment.Invis_Enable or fallback_invis_enable
     feature_environment.Invis_Disable = feature_environment.Invis_Disable or fallback_invis_disable
 end
+local eqr_ui_ok, eqr_ui_error = pcall(function()
 if not eqr_loaded then
     warn("[EQR] feature core failed to load: " .. tostring(eqr_error))
     local EQRStatus = EQRTab:AddSubtab("Status")
@@ -1913,6 +1914,10 @@ else
     eqr_toggle(misc_group, "No Fail Lockpick", "NoFailLockpick_Enable", "NoFailLockpick_Disable", "Stops lockpicking checks from causing a failed attempt.")
     eqr_toggle(misc_group, "Auto Unlock Doors", "UnlockNearbyDoors_Enable", "UnlockNearbyDoors_Disable", "Attempts to unlock supported doors near the local character.")
 
+end
+end)
+if not eqr_ui_ok then
+    warn("[EQR] UI initialization failed; continuing without EQR UI: " .. tostring(eqr_ui_error))
 end
 
 local function load_autoerad_core()
@@ -2145,7 +2150,7 @@ local function update_esp_entry(player, entry)
     if not character or not humanoid or not root or not head or humanoid.Health <= 0 then return end
     local camera_position = Camera.CFrame.Position
     local distance = (camera_position - root.Position).Magnitude
-    if distance > esp.MaxDistance then return end
+    if (tonumber(esp.MaxDistance) or 0) > 0 and distance > esp.MaxDistance then return end
     if esp.VisibleCheck and not esp_visible(character, camera_position, root.Position) then return end
 
     local root_screen, root_on_screen = Camera:WorldToViewportPoint(root.Position)
@@ -2316,7 +2321,7 @@ add_unbound_checkbox(esp_group, "Offscreen Arrows", "daux_esp_arrows", esp.Offsc
 add_unbound_checkbox(esp_group, "Chams", "daux_esp_chams", esp.Chams, function(v) esp.Chams = v end)
 add_unbound_checkbox(esp_group, "Team Check", "daux_esp_team_check", esp.TeamCheck, function(v) esp.TeamCheck = v end)
 add_unbound_checkbox(esp_group, "Visible Check", "daux_esp_visible_check", esp.VisibleCheck, function(v) esp.VisibleCheck = v end)
-esp_group:AddSlider({Name = "Max Distance", Min = 50, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end})
+esp_group:AddSlider({Name = "Max Distance", Min = 0, Max = 5000, Default = esp.MaxDistance, Rounding = 0, Flag = "daux_esp_distance_limit", Callback = function(v) esp.MaxDistance = v end})
 esp_group:AddSlider({Name = "Text Size", Min = 8, Max = 20, Default = esp.TextSize, Rounding = 0, Flag = "daux_esp_text_size", Callback = function(v) esp.TextSize = v end})
 esp_group:AddColorPicker({Name = "Box Color", Default = esp.BoxColor, Flag = "daux_esp_box_color", Callback = function(v) esp.BoxColor = v end})
 esp_group:AddColorPicker({Name = "Chams Color", Default = esp.ChamsColor, Flag = "daux_esp_chams_color", Callback = function(v) esp.ChamsColor = v end})
