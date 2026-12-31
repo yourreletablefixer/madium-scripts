@@ -134,7 +134,7 @@ local Passed, Statement = pcall(function()
 				BorderSizePixel = 0,
 				Parent = MainFrame_InnerBorder_InnerFrame,
 				Position = UDim2.new(0, 0, 0, 4),
-				Size = UDim2.new(0, 74, 1, -4)
+				Size = UDim2.new(0, 58, 1, -4)
 			})
 			--
 			local InnerBorder_InnerFrame_Pages = utility:RenderObject("Frame", {
@@ -145,7 +145,7 @@ local Passed, Statement = pcall(function()
 				BorderSizePixel = 0,
 				Parent = MainFrame_InnerBorder_InnerFrame,
 				Position = UDim2.new(1, 0, 0, 4),
-				Size = UDim2.new(1, -73, 1, -4)
+				Size = UDim2.new(1, -57, 1, -4)
 			})
 			--
 			local InnerBorder_InnerFrame_TopGradient = utility:RenderObject("Frame", {
@@ -337,7 +337,7 @@ local Passed, Statement = pcall(function()
 		--
 		local Page = {
 			Image = (Properties.image or Properties.Image or Properties.icon or Properties.Icon),
-			Size = (Properties.size or Properties.Size or UDim2.new(0, 50, 0, 50)),
+			Size = (Properties.size or Properties.Size or UDim2.new(0, 32, 0, 32)),
 			Open = false,
 			Window = self
 		}
@@ -349,7 +349,7 @@ local Passed, Statement = pcall(function()
 				BorderColor3 = Color3.fromRGB(0, 0, 0),
 				BorderSizePixel = 0,
 				Parent = Page.Window["TabsHolder"],
-				Size = UDim2.new(1, 0, 0, 72)
+				Size = UDim2.new(1, 0, 0, 44)
 			})
 			-- //
 			local Page_Tab_Border = utility:RenderObject("Frame", {
@@ -433,8 +433,8 @@ local Passed, Statement = pcall(function()
 				BorderColor3 = Color3.fromRGB(0, 0, 0),
 				BorderSizePixel = 0,
 				Parent = Page.Window["PagesHolder"],
-				Position = UDim2.new(0, 20, 0, 20),
-				Size = UDim2.new(1, -40, 1, -40),
+				Position = UDim2.new(0, 15, 0, 12),
+				Size = UDim2.new(1, -30, 1, -24),
 				Visible = false
 			})
 			-- //
@@ -519,10 +519,10 @@ local Passed, Statement = pcall(function()
 	function pages:CreateCategoryBar()
 		local Category = {Page = self, Items = {}, Selected = nil}
 		local page = self
-		page.Left.Position = UDim2.new(0, 0, 0, 72)
-		page.Left.Size = UDim2.new(0.5, -10, 1, -72)
-		page.Right.Position = UDim2.new(0.5, 10, 0, 72)
-		page.Right.Size = UDim2.new(0.5, -10, 1, -72)
+		page.Left.Position = UDim2.new(0, 0, 0, 62)
+		page.Left.Size = UDim2.new(0.5, -10, 1, -62)
+		page.Right.Position = UDim2.new(0.5, 10, 0, 62)
+		page.Right.Size = UDim2.new(0.5, -10, 1, -62)
 
 		local bar = utility:RenderObject("Frame", {
 			BackgroundColor3 = Color3.fromRGB(40, 40, 40),
@@ -531,7 +531,7 @@ local Passed, Statement = pcall(function()
 			BorderSizePixel = 1,
 			Parent = page.Page,
 			Position = UDim2.fromOffset(0, 0),
-			Size = UDim2.new(1, 0, 0, 68),
+			Size = UDim2.new(1, 0, 0, 46),
 			ZIndex = 5
 		})
 		local bar_inner = utility:RenderObject("Frame", {
@@ -569,13 +569,13 @@ local Passed, Statement = pcall(function()
 		local holder = utility:RenderObject("Frame", {
 			BackgroundTransparency = 1,
 			Parent = bar_inner,
-			Position = UDim2.fromOffset(10, 24),
-			Size = UDim2.new(1, -20, 0, 37),
+			Position = UDim2.fromOffset(20, 10),
+			Size = UDim2.new(1, -30, 0, 30),
 			ZIndex = 6
 		})
 		utility:RenderObject("UIListLayout", {
 			FillDirection = "Horizontal",
-			Padding = UDim.new(0, 10),
+			Padding = UDim.new(0, 8),
 			Parent = holder,
 			SortOrder = "LayoutOrder"
 		})
@@ -602,7 +602,7 @@ local Passed, Statement = pcall(function()
 				BorderColor3 = Color3.fromRGB(12, 12, 12),
 				BorderSizePixel = 1,
 				Parent = holder,
-				Size = UDim2.fromOffset(42, 35),
+				Size = UDim2.fromOffset(36, 30),
 				Text = "",
 				ZIndex = 6
 			})
@@ -621,8 +621,8 @@ local Passed, Statement = pcall(function()
 				Image = icon or "",
 				ImageColor3 = Color3.fromRGB(150, 150, 150),
 				Parent = item.Inner,
-				Position = UDim2.fromOffset(7, 3),
-				Size = UDim2.fromOffset(28, 28),
+				Position = UDim2.fromOffset(6, 3),
+				Size = UDim2.fromOffset(24, 24),
 				ZIndex = 7
 			})
 			table.insert(self.Items, item)
@@ -2395,8 +2395,8 @@ local Passed, Statement = pcall(function()
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
 							BorderSizePixel = 0,
 							Parent = Content.Section.Extra,
-							Position = UDim2.new(0, Content_Holder_Outline.AbsolutePosition.X - Content.Section.Extra.AbsolutePosition.X, 0, Content_Holder_Outline.AbsolutePosition.Y - Content.Section.Extra.AbsolutePosition.Y + 10),
-							Size = UDim2.new(0, 180, 0, 175),
+							Position = UDim2.new(0, Content_Holder_Outline.AbsolutePosition.X - Content.Section.Extra.AbsolutePosition.X, 0, Content_Holder_Outline.AbsolutePosition.Y - Content.Section.Extra.AbsolutePosition.Y + 6),
+							Size = UDim2.new(0, 132, 0, 132),
 							ZIndex = 6
 						})
 						-- //
@@ -2441,7 +2441,7 @@ local Passed, Statement = pcall(function()
 							BorderSizePixel = 0,
 							Parent = Open_Outline_Frame,
 							Position = UDim2.new(0, 2, 0, 2),
-							Size = UDim2.new(0, 152, 0, 152),
+							Size = UDim2.new(0, 112, 0, 112),
 							ZIndex = 6,
 							Active = true
 						})
@@ -2452,8 +2452,8 @@ local Passed, Statement = pcall(function()
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
 							BorderSizePixel = 0,
 							Parent = Open_Outline_Frame,
-							Position = UDim2.new(1, -19, 0, 2),
-							Size = UDim2.new(0, 17, 0, 152),
+							Position = UDim2.new(1, -16, 0, 2),
+							Size = UDim2.new(0, 13, 0, 112),
 							ZIndex = 6,
 							Active = true
 						})
@@ -2465,7 +2465,7 @@ local Passed, Statement = pcall(function()
 							BorderSizePixel = 0,
 							Parent = Open_Outline_Frame,
 							Position = UDim2.new(0, 2, 1, -14),
-							Size = UDim2.new(0, 152, 0, 12),
+							Size = UDim2.new(0, 112, 0, 12),
 							ZIndex = 6,
 							Active = true
 						})
@@ -2551,13 +2551,13 @@ local Passed, Statement = pcall(function()
 							ZIndex = 7,
 							Active = true
 						})
-						for column = 0, 18 do
+						for column = 0, 13 do
 							utility:RenderObject("Frame", {
 								BackgroundColor3 = column % 2 == 0 and Color3.fromRGB(88, 88, 88) or Color3.fromRGB(48, 48, 48),
 								BorderSizePixel = 0,
 								Parent = Transparency_Picker_Color,
 								Position = UDim2.new(0, column * 8, 0, 0),
-								Size = UDim2.new(0, math.min(8, 150 - column * 8), 1, 0),
+								Size = UDim2.new(0, math.min(8, 110 - column * 8), 1, 0),
 								ZIndex = 7
 							})
 						end
