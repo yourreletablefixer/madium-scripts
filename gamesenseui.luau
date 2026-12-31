@@ -22,6 +22,7 @@ local Passed, Statement = pcall(function()
 	local tws = game:GetService("TweenService")
 	local uis = game:GetService("UserInputService")
 	local cre = game:GetService("CoreGui")
+	local gui_service = game:GetService("GuiService")
 	-- [[ // Functions // ]]
 	function utility:RenderObject(RenderType, RenderProperties, RenderHidden)
 		local Render = Instance.new(RenderType)
@@ -2483,12 +2484,8 @@ local Passed, Statement = pcall(function()
 							Size = UDim2.new(1, 0, 1, 0),
 							ZIndex = 7
 						})
-						utility:RenderObject("UIGradient", {
-							Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 255, 255)),
-							Transparency = NumberSequence.new({
-								NumberSequenceKeypoint.new(0, 0),
-								NumberSequenceKeypoint.new(1, 1)
-							}),
+						local ValSat_White_Gradient = utility:RenderObject("UIGradient", {
+							Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 0, 0)),
 							Rotation = 0,
 							Parent = ValSat_White
 						})
@@ -2555,11 +2552,12 @@ local Passed, Statement = pcall(function()
 						local function refresh_picker()
 							local color = Color3.fromHSV(hue, 1, 1)
 							ValSat_Picker_Color.BackgroundColor3 = color
+							ValSat_White_Gradient.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), color)
 							ValSat_Marker.Position = UDim2.new(saturation, -3, 1 - value, -3)
 							Hue_Marker.Position = UDim2.new(0, -1, hue, -1)
 						end
 						local function update_picker()
-							local mouse = utility:MouseLocation()
+							local mouse = utility:MouseLocation() - select(1, gui_service:GetGuiInset())
 							if dragging == "sv" then
 								saturation = math.clamp((mouse.X - ValSat_Picker_Color.AbsolutePosition.X) / ValSat_Picker_Color.AbsoluteSize.X, 0, 1)
 								value = 1 - math.clamp((mouse.Y - ValSat_Picker_Color.AbsolutePosition.Y) / ValSat_Picker_Color.AbsoluteSize.Y, 0, 1)
@@ -2627,9 +2625,9 @@ local Passed, Statement = pcall(function()
 							end)
 							InputCheck = utility:CreateConnection(uis.InputBegan, function(Input)
 								if Content.Content.Open and Input.UserInputType == Enum.UserInputType.MouseButton1 then
-									local Mouse = utility:MouseLocation()
+									local Mouse = utility:MouseLocation() - select(1, gui_service:GetGuiInset())
 									--
-									if not (Mouse.X > Content_Open_Holder.AbsolutePosition.X and Mouse.Y > (Content_Open_Holder.AbsolutePosition.Y + 36) and Mouse.X < (Content_Open_Holder.AbsolutePosition.X + Content_Open_Holder.AbsoluteSize.X) and Mouse.Y < (Content_Open_Holder.AbsolutePosition.Y + Content_Open_Holder.AbsoluteSize.Y + 36)) then
+									if not (Mouse.X > Content_Open_Holder.AbsolutePosition.X and Mouse.Y > Content_Open_Holder.AbsolutePosition.Y and Mouse.X < (Content_Open_Holder.AbsolutePosition.X + Content_Open_Holder.AbsoluteSize.X) and Mouse.Y < (Content_Open_Holder.AbsolutePosition.Y + Content_Open_Holder.AbsoluteSize.Y)) then
 										if not (Mouse.X > Content_Holder.AbsolutePosition.X and Mouse.Y > (Content_Holder.AbsolutePosition.Y) and Mouse.X < (Content_Holder.AbsolutePosition.X + Content_Holder.AbsoluteSize.X) and Mouse.Y < (Content_Holder.AbsolutePosition.Y + Content_Holder.AbsoluteSize.Y)) then
 											if Content.Content.Open then
 												Content.Section:CloseContent()
