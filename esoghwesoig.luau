@@ -163,6 +163,8 @@ local SilentAimSettings = {
     WorldWeatherMode = "Off",
     WorldWeatherIntensity = 0.5,
     WorldPostEffectsDisabled = false,
+    MenuScale = 1,
+    MenuFavorites = {},
     LookCollideEnabled = false,
     LookCollideDistance = 200,
     LookCollideRestoreOnDisable = true,
@@ -201,6 +203,17 @@ getgenv().SilentAimSettings = SilentAimSettings
 local MainFileName = "dauxcc"
 local SelectedFile, FileToSave = "", ""
 local Options, Toggles = {}, {}
+local RuntimeState = {
+    ControlRegistry = {},
+    ControlRegistryIds = {},
+    ManagedConnections = {},
+    OwnedDrawings = {},
+    DiagnosticsHistory = {},
+    HookStates = {},
+    Unloaded = false,
+    RefreshQuickAccess = nil,
+    AntiAim = {}
+}
 local ConfigTargets = {
     ESP = nil,
     EventFeed = nil,
@@ -317,6 +330,48 @@ local RenderStepped = RunService.RenderStepped
 local GuiInset = GuiService.GetGuiInset
 local GetMouseLocation = UserInputService.GetMouseLocation
 
+local function connect_tracked(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(RuntimeState.ManagedConnections, connection)
+    return connection
+end
+
+local function new_drawing(kind)
+    local object = Drawing.new(kind)
+    table.insert(RuntimeState.OwnedDrawings, object)
+    return object
+end
+
+local function report_diagnostic(area, message, severity)
+    table.insert(RuntimeState.DiagnosticsHistory, {
+        Time = os.date("%H:%M:%S"),
+        Area = tostring(area),
+        Message = tostring(message),
+        Severity = severity or "error"
+    })
+    if #RuntimeState.DiagnosticsHistory > 20 then
+        table.remove(RuntimeState.DiagnosticsHistory, 1)
+    end
+    if severity ~= "info" then
+        warn("[" .. tostring(area) .. "] " .. tostring(message))
+    end
+    if ConfigTargets.RefreshDiagnostics then
+        ConfigTargets.RefreshDiagnostics()
+    end
+end
+
+local function dispose_drawing(object)
+    if not object then return end
+    for index = #RuntimeState.OwnedDrawings, 1, -1 do
+        if RuntimeState.OwnedDrawings[index] == object then
+            table.remove(RuntimeState.OwnedDrawings, index)
+            break
+        end
+    end
+    local ok, err = pcall(function() object:Remove() end)
+    if not ok then report_diagnostic("Drawing cleanup", tostring(err)) end
+end
+
 local resume = coroutine.resume 
 local create = coroutine.create
 
@@ -357,7 +412,7 @@ local fireRapidFireRemote
 local last_trigger_target = nil
 local target_chams_only = false
 
-local fov_circle = Drawing.new("Circle")
+local fov_circle = new_drawing("Circle")
 fov_circle.Thickness = 1
 fov_circle.NumSides = 100
 fov_circle.Radius = 180
@@ -369,7 +424,7 @@ fov_circle.Color = Color3.fromRGB(54, 57, 241)
 
 local crosshair_lines = {}
 for _ = 1, 4 do
-    local line = Drawing.new("Line")
+    local line = new_drawing("Line")
     line.Visible = false
     line.ZIndex = 999
     table.insert(crosshair_lines, line)
@@ -377,13 +432,13 @@ end
 
 local hitmarker_lines = {}
 for _ = 1, 4 do
-    local line = Drawing.new("Line")
+    local line = new_drawing("Line")
     line.Visible = false
     line.ZIndex = 1000
     table.insert(hitmarker_lines, line)
 end
 local hitmarker_expires = 0
-local crosshair_dot = Drawing.new("Circle")
+local crosshair_dot = new_drawing("Circle")
 crosshair_dot.Visible = false
 crosshair_dot.Filled = true
 crosshair_dot.NumSides = 16
@@ -493,7 +548,7 @@ end
 
 
 -- functions
-local ConfigVersion = 4
+local ConfigVersion = 5
 local function normalize_config_name(file_name)
     assert(type(file_name) == "string" and file_name ~= "", "configuration name is required")
     file_name = file_name:gsub("%.lua$", "")
@@ -504,6 +559,50 @@ end
 
 local function config_path(file_name)
     return normalize_config_name(file_name) .. ".lua"
+end
+
+do
+    function ConfigTargets.EncodeConfigJSON(value)
+        local function encode(item)
+            if typeof(item) == "Color3" then
+                return {__dauxType = "Color3", R = item.R, G = item.G, B = item.B}
+            elseif typeof(item) == "EnumItem" then
+                local enum_type, enum_name = tostring(item):match("^Enum%.([^%.]+)%.(.+)$")
+                return enum_type and {__dauxType = "EnumItem", EnumType = enum_type, Name = enum_name} or nil
+            elseif type(item) == "table" then
+                local result = {}
+                for key, child in pairs(item) do
+                    if type(key) == "string" or type(key) == "number" then
+                        result[key] = encode(child)
+                    end
+                end
+                return result
+            end
+            if type(item) == "string" or type(item) == "number" or type(item) == "boolean" then
+                return item
+            end
+            return nil
+        end
+        return HttpService:JSONEncode(encode(value))
+    end
+
+    function ConfigTargets.DecodeConfigJSON(value)
+        local function decode(item)
+            if type(item) ~= "table" then return item end
+            if item.__dauxType == "Color3" then
+                return Color3.new(item.R, item.G, item.B)
+            elseif item.__dauxType == "EnumItem" then
+                local enum_group = Enum[item.EnumType]
+                return enum_group and enum_group[item.Name] or nil
+            end
+            local result = {}
+            for key, child in pairs(item) do
+                result[key] = decode(child)
+            end
+            return result
+        end
+        return decode(HttpService:JSONDecode(value))
+    end
 end
 
 local function lua_serialize(value, indent)
@@ -583,9 +682,8 @@ local function snapshot_settings()
     return snapshot
 end
 
-local function UpdateFile(file_name)
-    local path = config_path(file_name)
-    local payload = {
+function ConfigTargets.CreateConfigSnapshot()
+    return {
         Version = ConfigVersion,
         PlaceId = tostring(game.PlaceId),
         Settings = snapshot_settings(),
@@ -595,8 +693,40 @@ local function UpdateFile(file_name)
         AutoErad = ConfigTargets.AutoErad or {},
         Keybinds = snapshot_keybinds()
     }
+end
+
+local function UpdateFile(file_name)
+    local path = config_path(file_name)
+    local payload = ConfigTargets.CreateConfigSnapshot()
     writefile(path, "return " .. lua_serialize(payload) .. "\n")
     return path
+end
+
+function ConfigTargets.ExportConfigJSON()
+    return ConfigTargets.EncodeConfigJSON(ConfigTargets.CreateConfigSnapshot())
+end
+
+function ConfigTargets.ImportConfigJSON(json_text, file_name)
+    local payload = ConfigTargets.DecodeConfigJSON(json_text)
+    assert(type(payload) == "table" and type(payload.Settings) == "table", "JSON config must contain a Settings table")
+    local path = config_path(file_name)
+    assert(not isfile(path), "destination configuration already exists: " .. path)
+    writefile(path, "return " .. lua_serialize(payload) .. "\n")
+    return path
+end
+
+function ConfigTargets.CopyConfig(source_name, target_name, move)
+    local source_path = config_path(source_name)
+    local target_path = config_path(target_name)
+    assert(isfile(source_path), "configuration does not exist: " .. source_path)
+    assert(source_path ~= target_path, "source and destination must differ")
+    assert(not isfile(target_path), "destination configuration already exists: " .. target_path)
+    if move then assert(type(delfile) == "function", "executor does not support deleting files") end
+    writefile(target_path, readfile(source_path))
+    if move then
+        delfile(source_path)
+    end
+    return target_path
 end
 
 local function merge_config_table(target, incoming)
@@ -808,7 +938,7 @@ local function setWorldOverlayTransparency()
         for _, instance in ipairs(workspace:GetDescendants()) do
             apply(instance)
         end
-        WorldOverlayConnection = workspace.DescendantAdded:Connect(apply)
+        WorldOverlayConnection = connect_tracked(workspace.DescendantAdded, apply)
     else
         for instance in pairs(WorldOverlayOriginalTransparency) do
             apply(instance)
@@ -983,6 +1113,14 @@ local function updateWorldWeather()
             WorldWeatherEmitter.Size = NumberSequence.new(0.22)
             WorldWeatherEmitter.Acceleration = Vector3.new(2, -2, 0)
             WorldWeatherEmitter.RotSpeed = NumberRange.new(-45, 45)
+        elseif mode == "White Rain" then
+            WorldWeatherEmitter.Texture = "rbxasset://textures/particles/rain_main.dds"
+            WorldWeatherEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255))
+            WorldWeatherEmitter.Lifetime = NumberRange.new(1, 1.4)
+            WorldWeatherEmitter.Speed = NumberRange.new(60, 80)
+            WorldWeatherEmitter.Size = NumberSequence.new(0.14)
+            WorldWeatherEmitter.Acceleration = Vector3.new(0, 0, 0)
+            WorldWeatherEmitter.RotSpeed = NumberRange.new(0, 0)
         else
             WorldWeatherEmitter.Texture = "rbxasset://textures/particles/rain_main.dds"
             WorldWeatherEmitter.Color = ColorSequence.new(Color3.fromRGB(190, 215, 255))
@@ -1219,11 +1357,24 @@ local RageAntiAimSettings = {
     Jitter = 45,
 }
 
+local function restoreAntiAim()
+    local root = RuntimeState.AntiAim.Root
+    local original = RuntimeState.AntiAim.CFrame
+    if root and root.Parent and original then root.CFrame = original end
+    RuntimeState.AntiAim.Root = nil
+    RuntimeState.AntiAim.CFrame = nil
+end
+
 local function applyAntiAim()
-    if not SilentAimSettings.RageEnabled or not RageAntiAimSettings.Enabled then return end
+    if not SilentAimSettings.RageEnabled or not RageAntiAimSettings.Enabled then
+        restoreAntiAim()
+        return
+    end
     local character = LocalPlayer.Character
     local root = character and FindFirstChild(character, "HumanoidRootPart")
     if not root or not root:IsA("BasePart") then return end
+    RuntimeState.AntiAim.Root = root
+    RuntimeState.AntiAim.CFrame = root.CFrame
 
     local yaw_mode = RageAntiAimSettings.Yaw
     local yaw = math.rad(180)
@@ -1390,6 +1541,31 @@ Library.Icons = Library.Icons or {
 }
 local raw_create_window = Library.CreateWindow
 
+local function register_ui_control(tab, subtab, section, control, properties, kind)
+    local name = properties.Name or properties.name
+    if type(name) ~= "string" or name == "" then return control end
+    local id = properties.Flag or table.concat({tab.Name, subtab.Name, section.Name, name}, "/")
+    local base_id = tostring(id)
+    id = base_id
+    local suffix = 2
+    while RuntimeState.ControlRegistryIds[id] do
+        id = base_id .. "#" .. suffix
+        suffix += 1
+    end
+    RuntimeState.ControlRegistryIds[id] = true
+    table.insert(RuntimeState.ControlRegistry, {
+        Id = id,
+        Name = name,
+        Label = table.concat({tab.Name, subtab.Name, section.Name, name}, " / "),
+        Kind = kind,
+        Control = control,
+        Tab = tab,
+        Subtab = subtab,
+        Section = section
+    })
+    return control
+end
+
 local function enum_key_state(value)
     if typeof(value) == "EnumItem" then
         local enum_type, enum_name = tostring(value):match("^Enum%.([^%.]+)%.(.+)$")
@@ -1410,24 +1586,27 @@ end
 local function make_textbox(section, properties)
     local box = Instance.new("TextBox")
     box.Name = properties.Name or "Textbox"
-    box.Size = UDim2.new(1, -30, 0, 24)
+    box.Size = UDim2.new(1, -30, 0, properties.Height or 24)
     box.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
     box.BorderSizePixel = 0
     box.ClearTextOnFocus = false
+    box.MultiLine = properties.MultiLine == true
+    box.TextWrapped = properties.MultiLine == true
+    if properties.MultiLine then box.TextYAlignment = Enum.TextYAlignment.Top end
     box.Font = Enum.Font.Code
     box.TextSize = 12
     box.TextColor3 = Color3.fromRGB(205, 205, 205)
     box.PlaceholderText = properties.Placeholder or ""
     box.Text = properties.Default or ""
     box.Parent = section.Holder
-    local result = {Value = box.Text}
+    local result = {Value = box.Text, Instance = box}
     function result:Set(value)
         result.Value = tostring(value or "")
         box.Text = result.Value
         if properties.Callback then properties.Callback(result.Value) end
     end
     function result:Get() return result.Value end
-    box.FocusLost:Connect(function()
+    connect_tracked(box.FocusLost, function()
         result.Value = box.Text
         if properties.Callback then properties.Callback(result.Value) end
     end)
@@ -1437,6 +1616,28 @@ end
 function Library:CreateWindow(properties)
     local raw_window = raw_create_window(self, properties)
     local window = {Raw = raw_window}
+    local scale = Instance.new("UIScale")
+    scale.Name = "DauxInterfaceScale"
+    scale.Scale = math.clamp(tonumber(SilentAimSettings.MenuScale) or 1, 0.7, 1.3)
+    scale.Parent = raw_window.MainFrame
+    window.Scale = scale
+
+    function window:SetScale(value)
+        SilentAimSettings.MenuScale = math.clamp(tonumber(value) or 1, 0.7, 1.3)
+        scale.Scale = SilentAimSettings.MenuScale
+    end
+
+    function window:Center()
+        raw_window.MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+    end
+
+    function window:Destroy()
+        if raw_window.Unload then
+            raw_window:Unload()
+        elseif raw_window.ScreenGui then
+            raw_window.ScreenGui:Destroy()
+        end
+    end
 
     function window:AddCategory(_)
         -- Gamesense uses icon pages instead of a text category rail.
@@ -1478,6 +1679,9 @@ function Library:CreateWindow(properties)
 
         function tab:AddSubtab(subtab_name)
             local subtab = {Raw = page, Name = subtab_name, _groups = 0, Sections = {}}
+            function subtab:Select()
+                select_subtab(subtab)
+            end
             subtab.CategoryItem = category_bar:Add(subtab_name, subtab_icons[subtab_name] or tab.Icon, function()
                 select_subtab(subtab)
             end)
@@ -1500,16 +1704,17 @@ function Library:CreateWindow(properties)
                 local group = {Raw = section}
 
                 function group:AddCheckbox(props)
-                    return section:CreateToggle({
+                    local control = section:CreateToggle({
                         Name = props.Name,
                         State = props.Default == nil and false or props.Default,
                         Callback = props.Callback
                     })
+                    return register_ui_control(tab, subtab, section, control, props, "checkbox")
                 end
 
                 function group:AddSlider(props)
                     local decimals = props.Decimals or 0
-                    return section:CreateSlider({
+                    local control = section:CreateSlider({
                         Name = props.Name,
                         State = props.Default or props.Min or 0,
                         Min = props.Min or 0,
@@ -1519,6 +1724,7 @@ function Library:CreateWindow(properties)
                         Ending = props.Suffix or "",
                         Callback = props.Callback
                     })
+                    return register_ui_control(tab, subtab, section, control, props, "slider")
                 end
 
                 function group:AddDropdown(props)
@@ -1534,19 +1740,28 @@ function Library:CreateWindow(properties)
                         end
                     })
                     local raw_set = control.Set
+                    local raw_set_values = control.SetValues
                     function control:Set(value)
                         raw_set(control, dropdown_index(items, value))
                     end
+                    function control:SetValues(values)
+                        items = values
+                        if not raw_set_values then
+                            error("this UI library version does not support dropdown refresh")
+                        end
+                        raw_set_values(control, values)
+                    end
                     ready = true
-                    return control
+                    return register_ui_control(tab, subtab, section, control, props, "dropdown")
                 end
 
                 function group:AddColorPicker(props)
-                    return section:CreateColorpicker({
+                    local control = section:CreateColorpicker({
                         Name = props.Name,
                         State = props.Default or Color3.new(1, 1, 1),
                         Callback = props.Callback
                     })
+                    return register_ui_control(tab, subtab, section, control, props, "color")
                 end
 
                 function group:AddKeybind(props)
@@ -1558,21 +1773,27 @@ function Library:CreateWindow(properties)
                     })
                     local key = props.Flag or props.Name
                     if key then ConfigTargets.Keybinds[key] = control end
-                    return control
+                    return register_ui_control(tab, subtab, section, control, props, "keybind")
                 end
 
                 function group:AddButton(props)
-                    return section:CreateToggle({
+                    local control
+                    control = section:CreateToggle({
                         Name = props.Name,
                         State = false,
                         Callback = function(value)
-                            if value and props.Callback then props.Callback() end
+                            if value then
+                                control:Set(false)
+                                if props.Callback then props.Callback() end
+                            end
                         end
                     })
+                    return register_ui_control(tab, subtab, section, control, props, "button")
                 end
 
                 function group:AddTextbox(props)
-                    return make_textbox(section, props)
+                    local control = make_textbox(section, props)
+                    return register_ui_control(tab, subtab, section, control, props, "textbox")
                 end
 
                 function group:AddLabel(text)
@@ -1991,10 +2212,13 @@ local amount = PredictionGroup:AddSlider({Name = "Prediction Amount", Min = 0.16
 end})
 Options.Amount = bind_control(Options, "Amount", amount, SilentAimSettings.MouseHitPredictionAmount)
 
+do
 Window:AddCategory("Miscellaneous")
 local Config = Window:AddTab("Config", Library.Icons.save)
 local ConfigSub = add_subtab(Config, "Files")
 local ConfigGroup = ConfigSub:AddGroup("Configuration")
+local browser_dropdown
+local refresh_config_lists
 local config_input = ConfigGroup:AddTextbox({Name = "File name", Placeholder = "File name here", Flag = "CreateConfigTextBox", Callback = function(value) FileToSave = value end})
 Options.CreateConfigTextBox = bind_control(Options, "CreateConfigTextBox", config_input, "")
 ConfigGroup:AddButton({Name = "Create Workspace Configuration", Callback = function()
@@ -2015,9 +2239,7 @@ end})
 local load_dropdown = ConfigGroup:AddDropdown({Name = "Load configuration", Items = GetFiles(), Flag = "LoadConfigurationDropdown", Callback = function(value) Options.LoadConfigurationDropdown.Value = value end})
 Options.LoadConfigurationDropdown = bind_control(Options, "LoadConfigurationDropdown", load_dropdown, nil)
 ConfigGroup:AddButton({Name = "Refresh Workspace Configs", Callback = function()
-    local files = GetFiles()
-    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
-    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
+    refresh_config_lists()
 end})
 ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
     local file_name = Options.LoadConfigurationDropdown.Value
@@ -2092,6 +2314,8 @@ ConfigGroup:AddButton({Name = "Load Selected Paste", Callback = function()
         Toggles.MousePosition:SetValue(SilentAimSettings.RageShowSilentAimTarget)
         Toggles.Prediction:SetValue(SilentAimSettings.MouseHitPrediction)
         Options.Amount:SetValue(SilentAimSettings.MouseHitPredictionAmount)
+        if Options.MenuScale then Options.MenuScale:SetValue(SilentAimSettings.MenuScale or 1) end
+        if RuntimeState.RefreshQuickAccess then RuntimeState.RefreshQuickAccess() end
     end
 end})
 
@@ -2101,21 +2325,89 @@ BrowserGroup:AddLabel("Configurations are plain .lua files in the executor works
 local BrowserUrl = ""
 local browser_url = BrowserGroup:AddTextbox({Name = "Config name", Placeholder = "config name", Flag = "LocalConfigName", Callback = function(value) BrowserUrl = value end})
 Options.LocalConfigName = bind_control(Options, "LocalConfigName", browser_url, "")
-local browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Configs", Items = GetFiles(), Flag = "WorkspaceSavedConfig", Callback = function(value) Options.WorkspaceSavedConfig.Value = value end})
+browser_dropdown = BrowserGroup:AddDropdown({Name = "Saved Configs", Items = GetFiles(), Flag = "WorkspaceSavedConfig", Callback = function(value) Options.WorkspaceSavedConfig.Value = value end})
 Options.WorkspaceSavedConfig = bind_control(Options, "WorkspaceSavedConfig", browser_dropdown, nil)
-BrowserGroup:AddButton({Name = "Refresh Saved Links", Callback = function()
+refresh_config_lists = function()
     local files = GetFiles()
-    if save_dropdown.SetValues then save_dropdown:SetValues(files) end
-    if load_dropdown.SetValues then load_dropdown:SetValues(files) end
-    if browser_dropdown.SetValues then browser_dropdown:SetValues(files) end
+    save_dropdown:SetValues(files)
+    load_dropdown:SetValues(files)
+    browser_dropdown:SetValues(files)
+    local save_name = files[save_dropdown:Get()]
+    local load_name = files[load_dropdown:Get()]
+    local browser_name = files[browser_dropdown:Get()]
+    if save_name then save_dropdown:Set(save_name) else Options.SaveConfigurationDropdown.Value = nil end
+    if load_name then load_dropdown:Set(load_name) else Options.LoadConfigurationDropdown.Value = nil end
+    if browser_name then browser_dropdown:Set(browser_name) else Options.WorkspaceSavedConfig.Value = nil end
+end
+BrowserGroup:AddButton({Name = "Refresh Saved Links", Callback = function()
+    refresh_config_lists()
 end})
 BrowserGroup:AddButton({Name = "Load Name / Selected Config", Callback = function()
     local target = BrowserUrl ~= "" and BrowserUrl or Options.WorkspaceSavedConfig.Value
     if target then
         local ok, err = pcall(LoadFile, target)
-        if not ok then warn("[Config Browser] load failed: " .. tostring(err)) end
+        if not ok then report_diagnostic("Config Browser", "load failed: " .. tostring(err)) end
     end
 end})
+BrowserGroup:AddButton({Name = "Duplicate Selected Config", Callback = function()
+    local source = Options.WorkspaceSavedConfig.Value
+    if not source or BrowserUrl == "" then
+        report_diagnostic("Config", "select a source profile and enter a new name")
+        return
+    end
+    local ok, err = pcall(ConfigTargets.CopyConfig, source, BrowserUrl, false)
+    if not ok then report_diagnostic("Config", tostring(err)); return end
+    refresh_config_lists()
+    browser_dropdown:Set(normalize_config_name(BrowserUrl))
+end})
+BrowserGroup:AddButton({Name = "Rename Selected Config", Callback = function()
+    local source = Options.WorkspaceSavedConfig.Value
+    if not source or BrowserUrl == "" then
+        report_diagnostic("Config", "select a profile and enter its new name")
+        return
+    end
+    local ok, err = pcall(ConfigTargets.CopyConfig, source, BrowserUrl, true)
+    if not ok then report_diagnostic("Config", tostring(err)); return end
+    refresh_config_lists()
+    browser_dropdown:Set(normalize_config_name(BrowserUrl))
+end})
+local import_json_text = ""
+local import_json_box = BrowserGroup:AddTextbox({
+    Name = "Import JSON",
+    Placeholder = "paste exported JSON config here",
+    MultiLine = true,
+    Height = 120,
+    Callback = function(value) import_json_text = value end
+})
+BrowserGroup:AddButton({Name = "Import JSON As Profile", Callback = function()
+    if BrowserUrl == "" or import_json_text == "" then
+        report_diagnostic("Config", "enter a profile name and paste JSON first")
+        return
+    end
+    local ok, result = pcall(ConfigTargets.ImportConfigJSON, import_json_text, BrowserUrl)
+    if not ok then report_diagnostic("Config import", tostring(result)); return end
+    report_diagnostic("Config import", "imported " .. tostring(result), "info")
+    import_json_box:Set("")
+    import_json_text = ""
+    refresh_config_lists()
+    browser_dropdown:Set(normalize_config_name(result))
+end})
+BrowserGroup:AddButton({Name = "Export Current Config JSON", Callback = function()
+    local ok, encoded = pcall(ConfigTargets.ExportConfigJSON)
+    if not ok then report_diagnostic("Config export", tostring(encoded)); return end
+    local clipboard = setclipboard or toclipboard
+    if type(clipboard) == "function" then
+        local copied, err = pcall(clipboard, encoded)
+        if not copied then report_diagnostic("Config export", tostring(err)); return end
+        report_diagnostic("Config export", "current settings copied as JSON", "info")
+    else
+        local target = (BrowserUrl ~= "" and normalize_config_name(BrowserUrl) or "dauxcc_export") .. ".json"
+        local written, err = pcall(writefile, target, encoded)
+        if not written then report_diagnostic("Config export", tostring(err)); return end
+        report_diagnostic("Config export", "wrote " .. target, "info")
+    end
+end})
+end
 
 -- EQR feature core: load only the feature implementations via readfile and omit legacy UI.
 local function load_eqr_core()
@@ -2436,7 +2728,7 @@ Options.WorldOverlayTransparency = bind_control(Options, "WorldOverlayTransparen
 
 local WorldWeatherGroup = WorldGeneral:AddGroup("Weather", Library.Icons.ghost)
 WorldWeatherGroup:AddLabel("Storm uses local rain particles and brief lightning flashes.")
-local world_weather_mode = WorldWeatherGroup:AddDropdown({Name = "Weather Mode", Items = {"Off", "Rain", "Snow", "Storm"}, Default = SilentAimSettings.WorldWeatherMode, Flag = "world_weather_mode", Callback = function(value)
+local world_weather_mode = WorldWeatherGroup:AddDropdown({Name = "Weather Mode", Items = {"Off", "Rain", "White Rain", "Snow", "Storm"}, Default = SilentAimSettings.WorldWeatherMode, Flag = "world_weather_mode", Callback = function(value)
     SilentAimSettings.WorldWeatherMode = value
     updateWorldWeather()
 end})
@@ -2508,7 +2800,7 @@ ConfigTargets.ESP = esp
 local esp_entries = {}
 
 local function esp_object(kind)
-    local object = Drawing.new(kind)
+    local object = new_drawing(kind)
     object.Visible = false
     return object
 end
@@ -2551,8 +2843,10 @@ local function esp_entry(player)
 end
 
 local function hide_esp_entry(entry)
-    for _, object in pairs(entry) do
-        if typeof(object) == "userdata" then
+    for key, object in pairs(entry) do
+        if key ~= "player" and key ~= "corner" and key ~= "skeleton"
+            and key ~= "highlight" and key ~= "visible_chams" and key ~= "behind_chams" and key ~= "glow_chams"
+            and object then
             pcall(function() object.Visible = false end)
         end
     end
@@ -2567,12 +2861,12 @@ end
 local function remove_esp_entry(player)
     local entry = esp_entries[player]
     if not entry then return end
-    for key, object in pairs(entry) do
-        if key ~= "player" and key ~= "corner" and key ~= "skeleton" and object then pcall(function() object:Remove() end) end
+    for _, key in ipairs({"box", "name", "distance", "health_text", "team", "weapon", "health", "tracer", "arrow"}) do
+        dispose_drawing(entry[key])
     end
-    for _, line in ipairs(entry.corner) do pcall(function() line:Remove() end) end
-    for _, line in ipairs(entry.skeleton) do pcall(function() line:Remove() end) end
-    for _, cham in ipairs({entry.highlight, entry.visible_chams, entry.behind_chams, entry.glow_chams}) do
+    for _, line in ipairs(entry.corner) do dispose_drawing(line) end
+    for _, line in ipairs(entry.skeleton) do dispose_drawing(line) end
+    for _, cham in pairs({entry.highlight, entry.visible_chams, entry.behind_chams, entry.glow_chams}) do
         if cham then pcall(function() cham:Destroy() end) end
     end
     esp_entries[player] = nil
@@ -2826,9 +3120,14 @@ esp_group:AddColorPicker({Name = "Glow Color", Default = esp.ChamsGlowColor, Fla
 esp_group:AddSlider({Name = "Chams Fill Transparency", Min = 0, Max = 1, Default = esp.ChamsFillTransparency, Decimals = 2, Flag = "daux_esp_chams_fill", Callback = function(v) esp.ChamsFillTransparency = v end})
 esp_group:AddSlider({Name = "Chams Outline Transparency", Min = 0, Max = 1, Default = esp.ChamsOutlineTransparency, Decimals = 2, Flag = "daux_esp_chams_outline", Callback = function(v) esp.ChamsOutlineTransparency = v end})
 for _, player in ipairs(GetPlayers(Players)) do if player ~= LocalPlayer then esp_entry(player) end end
-Players.PlayerAdded:Connect(function(player) if esp.Enabled then esp_entry(player) end end)
-Players.PlayerRemoving:Connect(remove_esp_entry)
-RunService.RenderStepped:Connect(function()
+connect_tracked(Players.PlayerAdded, function(player) if esp.Enabled then esp_entry(player) end end)
+connect_tracked(Players.PlayerRemoving, remove_esp_entry)
+ConfigTargets.CleanupESP = function()
+    for player in pairs(esp_entries) do
+        remove_esp_entry(player)
+    end
+end
+connect_tracked(RunService.RenderStepped, function()
     Camera = workspace.CurrentCamera or Camera
     if not esp.Enabled then
         for player in pairs(esp_entries) do remove_esp_entry(player) end
@@ -2858,7 +3157,7 @@ ConfigTargets.EventFeed = {
 }
 
 local function push_event(message, color)
-    local object = Drawing.new("Text")
+    local object = new_drawing("Text")
     object.Text = message
     object.Size = 14
     object.Color = color
@@ -2873,7 +3172,7 @@ local function update_event_feed()
     for index = #event_feed.entries, 1, -1 do
         local entry = event_feed.entries[index]
         if now >= entry.expires then
-            pcall(function() entry.object:Remove() end)
+            dispose_drawing(entry.object)
             table.remove(event_feed.entries, index)
         end
     end
@@ -2948,8 +3247,8 @@ event_group:AddSlider({Name = "Log Duration", Min = 1, Max = 10, Default = event
     event_feed.Duration = v
     ConfigTargets.EventFeed.Duration = v
 end})
-RunService.RenderStepped:Connect(update_damage_logs)
-RunService.RenderStepped:Connect(function()
+connect_tracked(RunService.RenderStepped, update_damage_logs)
+connect_tracked(RunService.RenderStepped, function()
     update_crosshair()
     update_hitmarker()
 end)
@@ -2975,16 +3274,286 @@ local DiagnosticsSubtab = ExternalTab:AddSubtab("Diagnostics")
 local DiagnosticsGroup = DiagnosticsSubtab:AddGroup("Optional Refresh", Library.Icons.code)
 DiagnosticsGroup:AddLabel("Retry a dependency only after its first load fails.")
 DiagnosticsGroup:AddButton({Name = "Refresh EQR Core", Callback = function()
-    local ok, err = pcall(load_eqr_core)
-    if not ok then warn("[Refresh] EQR failed: " .. tostring(err)) end
+    local ok, result = pcall(load_eqr_core)
+    eqr_loaded = ok
+    if ok then
+        eqr_error = nil
+    else
+        eqr_error = result
+        report_diagnostic("Refresh", "EQR failed: " .. tostring(result))
+    end
+    if ConfigTargets.RefreshDiagnostics then ConfigTargets.RefreshDiagnostics() end
 end})
 DiagnosticsGroup:AddButton({Name = "Refresh Auto Erad", Callback = function()
-    local ok, err = pcall(load_autoerad_core)
-    if not ok then warn("[Refresh] Auto Erad failed: " .. tostring(err)) end
+    local ok, result = pcall(load_autoerad_core)
+    autoerad_loaded = ok
+    if ok then
+        autoerad_error = nil
+    else
+        autoerad_error = result
+        report_diagnostic("Refresh", "Auto Erad failed: " .. tostring(result))
+    end
+    if ConfigTargets.RefreshDiagnostics then ConfigTargets.RefreshDiagnostics() end
 end})
 
+do
+local QuickAccessTab = Window:AddTab("Quick Access", Library.Icons.code)
+local QuickAccessSubtab = QuickAccessTab:AddSubtab("Search")
+local SearchGroup = QuickAccessSubtab:AddGroup("Find a Control", Library.Icons.code)
+SearchGroup:AddLabel("Search controls by name or section, then jump to the owning section.")
+local search_dropdown
+local search_entries = {}
+local search_result_index = 1
+local search_labels = {"No matching controls"}
+local function update_control_search(query)
+    local labels = {}
+    table.clear(search_entries)
+    query = string.lower(tostring(query or ""))
+    for _, entry in ipairs(RuntimeState.ControlRegistry) do
+        if entry.Tab ~= QuickAccessTab and string.find(string.lower(entry.Label), query, 1, true) then
+            table.insert(labels, entry.Label)
+            search_entries[#labels] = entry
+        end
+    end
+    if #labels == 0 then labels = {"No matching controls"} end
+    search_labels = labels
+    search_dropdown:SetValues(labels)
+    search_result_index = search_dropdown:Get()
+end
+SearchGroup:AddTextbox({Name = "Search", Placeholder = "type a control or section name", Callback = update_control_search})
+search_dropdown = SearchGroup:AddDropdown({Name = "Results", Items = search_labels, Default = 1, Flag = "quick_access_search_result", Callback = function()
+    search_result_index = search_dropdown:Get()
+end})
+search_result_index = search_dropdown:Get()
+local function selected_search_entry()
+    return search_entries[search_result_index]
+end
+-- Keep the selected result index fresh after dropdown selection changes.
+local raw_search_set = search_dropdown.Set
+function search_dropdown:Set(value)
+    raw_search_set(search_dropdown, value)
+    search_result_index = search_dropdown:Get()
+end
+local function open_control_entry(entry)
+    if not entry then return end
+    if not entry.Tab.Raw.Open then entry.Tab.Raw:Set(true) end
+    entry.Subtab:Select()
+    entry.Section.Holder.CanvasPosition = Vector2.new(0, 0)
+end
+SearchGroup:AddButton({Name = "Open Selected Result", Callback = function()
+    open_control_entry(selected_search_entry())
+end})
+SearchGroup:AddButton({Name = "Toggle Favorite", Callback = function()
+    local entry = selected_search_entry()
+    if not entry then return end
+    SilentAimSettings.MenuFavorites = SilentAimSettings.MenuFavorites or {}
+    SilentAimSettings.MenuFavorites[entry.Id] = not SilentAimSettings.MenuFavorites[entry.Id] or nil
+    if RuntimeState.RefreshQuickAccess then RuntimeState.RefreshQuickAccess() end
+end})
+
+local FavoritesGroup = QuickAccessSubtab:AddGroup("Favorites", Library.Icons.save)
+local favorite_dropdown
+local favorite_entries = {}
+local favorite_labels = {"No favorites"}
+local favorite_index = 1
+favorite_dropdown = FavoritesGroup:AddDropdown({Name = "Favorite Controls", Items = favorite_labels, Default = 1, Flag = "quick_access_favorite", Callback = function()
+    favorite_index = favorite_dropdown:Get()
+end})
+favorite_index = favorite_dropdown:Get()
+local function selected_favorite_entry()
+    return favorite_entries[favorite_index]
+end
+local raw_favorite_set = favorite_dropdown.Set
+function favorite_dropdown:Set(value)
+    raw_favorite_set(favorite_dropdown, value)
+    favorite_index = favorite_dropdown:Get()
+end
+FavoritesGroup:AddButton({Name = "Open Favorite", Callback = function()
+    open_control_entry(selected_favorite_entry())
+end})
+FavoritesGroup:AddButton({Name = "Remove Favorite", Callback = function()
+    local entry = selected_favorite_entry()
+    if entry then
+        SilentAimSettings.MenuFavorites[entry.Id] = nil
+        if RuntimeState.RefreshQuickAccess then RuntimeState.RefreshQuickAccess() end
+    end
+end})
+
+local InterfaceGroup = QuickAccessSubtab:AddGroup("Interface", Library.Icons.code)
+local interface_scale = InterfaceGroup:AddSlider({Name = "UI Scale", Min = 0.7, Max = 1.3, Default = SilentAimSettings.MenuScale or 1, Decimals = 2, Flag = "menu_scale", Callback = function(value)
+    Window:SetScale(value)
+end})
+Options.MenuScale = bind_control(Options, "MenuScale", interface_scale, SilentAimSettings.MenuScale or 1)
+InterfaceGroup:AddButton({Name = "Center Window", Callback = function()
+    Window:Center()
+end})
+
+RuntimeState.RefreshQuickAccess = function()
+    local favorites = {}
+    table.clear(favorite_entries)
+    local saved = SilentAimSettings.MenuFavorites
+    if type(saved) ~= "table" then
+        saved = {}
+        SilentAimSettings.MenuFavorites = saved
+    end
+    for _, entry in ipairs(RuntimeState.ControlRegistry) do
+        if entry.Tab ~= QuickAccessTab and saved[entry.Id] == true then
+            table.insert(favorites, entry.Label)
+            favorite_entries[#favorites] = entry
+        end
+    end
+    if #favorites == 0 then favorites = {"No favorites"} end
+    favorite_labels = favorites
+    favorite_dropdown:SetValues(favorites)
+    favorite_index = favorite_dropdown:Get()
+    if search_dropdown then
+        update_control_search("")
+    end
+end
+RuntimeState.RefreshQuickAccess()
+end
+
+do
+    local diagnostics_status = DiagnosticsSubtab:AddGroup("Live Status", Library.Icons.code)
+    local status_label = diagnostics_status:AddLabel("")
+    status_label.Size = UDim2.new(1, -24, 0, 100)
+    status_label.TextWrapped = true
+    status_label.TextYAlignment = Enum.TextYAlignment.Top
+    local history_label = DiagnosticsSubtab:AddGroup("Recent Diagnostics", Library.Icons.code):AddLabel("")
+    history_label.Size = UDim2.new(1, -24, 0, 120)
+    history_label.TextWrapped = true
+    history_label.TextYAlignment = Enum.TextYAlignment.Top
+
+    function ConfigTargets.RefreshDiagnostics()
+        local esp_state = ConfigTargets.ESP and ConfigTargets.ESP.Enabled
+        local live_connections = 0
+        for _, connection in ipairs(RuntimeState.ManagedConnections) do
+            local ok, connected = pcall(function() return connection.Connected end)
+            if ok and connected then live_connections += 1 end
+        end
+        local world_active = SilentAimSettings.WorldWeatherMode ~= "Off"
+            or SilentAimSettings.FullBrightEnabled
+            or SilentAimSettings.WorldNightMode
+            or SilentAimSettings.WorldExposureEnabled
+            or SilentAimSettings.WorldFogEnabled
+            or SilentAimSettings.WorldColorCorrectionEnabled
+            or SilentAimSettings.WorldModulationEnabled
+            or SilentAimSettings.WorldCloudTintEnabled
+            or SilentAimSettings.WorldOverlayTransparencyEnabled
+            or SilentAimSettings.WorldAtmosphereEnabled
+            or SilentAimSettings.WorldPostEffectsDisabled
+        status_label.Text = table.concat({
+            "ESP: " .. (esp_state and "enabled" or "disabled"),
+            "Aim: " .. ((SilentAimSettings.LegitEnabled or SilentAimSettings.RageEnabled) and "enabled" or "disabled"),
+            "World: " .. (world_active and "modified" or "default"),
+            "EQR: " .. (eqr_loaded and "loaded" or "unavailable"),
+            "Auto Erad: " .. (autoerad_loaded and "loaded" or "unavailable"),
+            "Tracked connections: " .. tostring(live_connections),
+            "Unload: " .. (RuntimeState.Unloaded and "complete" or "ready")
+        }, "\n")
+        local lines = {}
+        for index = math.max(1, #RuntimeState.DiagnosticsHistory - 4), #RuntimeState.DiagnosticsHistory do
+            local item = RuntimeState.DiagnosticsHistory[index]
+            if item then
+                table.insert(lines, string.format("%s [%s] %s", item.Time, item.Area, item.Message))
+            end
+        end
+        history_label.Text = #lines > 0 and table.concat(lines, "\n") or "No recent diagnostics."
+    end
+
+    function ConfigTargets.Unload()
+        if RuntimeState.Unloaded then return end
+        RuntimeState.Unloaded = true
+        if RuntimeState.HookStates.Namecall then RuntimeState.HookStates.Namecall.Unloaded = true end
+        if RuntimeState.HookStates.Index then RuntimeState.HookStates.Index.Unloaded = true end
+
+        local function attempt(label, callback)
+            local ok, err = pcall(callback)
+            if not ok then report_diagnostic("Unload", label .. ": " .. tostring(err)) end
+        end
+
+        for _, connection in ipairs(RuntimeState.ManagedConnections) do
+            attempt("disconnect", function()
+                if connection.Connected then connection:Disconnect() end
+            end)
+        end
+        table.clear(RuntimeState.ManagedConnections)
+
+        for _, key in ipairs({
+            "LegitEnabled", "RageEnabled", "TriggerBotEnabled", "AutomaticFireEnabled",
+            "ExperimentalRapidFireEnabled", "WallbangEnabled", "UniversalWallbangerEnabled",
+            "LookCollideEnabled", "RageOffsetEnabled", "SensitivityLockEnabled",
+            "FovEnabled", "FullBrightEnabled", "HitSoundEnabled", "WorldNightMode", "WorldExposureEnabled",
+            "WorldFogEnabled", "WorldColorCorrectionEnabled", "WorldModulationEnabled",
+            "WorldCloudTintEnabled", "WorldOverlayTransparencyEnabled", "WorldAtmosphereEnabled",
+            "WorldPostEffectsDisabled", "CrosshairEnabled", "HitmarkerEnabled"
+        }) do
+            SilentAimSettings[key] = false
+        end
+        SilentAimSettings.WorldWeatherMode = "Off"
+        SilentAimSettings.MenuFavorites = SilentAimSettings.MenuFavorites or {}
+        if ConfigTargets.ESP then ConfigTargets.ESP.Enabled = false end
+        if ConfigTargets.EventFeed then
+            ConfigTargets.EventFeed.HitLogs = false
+            ConfigTargets.EventFeed.HarmedLogs = false
+        end
+        if RageAntiAimSettings then RageAntiAimSettings.Enabled = false end
+
+        attempt("restore sensitivity", function()
+            if SensitivityLockState.Captured then
+                if SensitivityLockState.MouseDeltaSensitivity ~= nil then
+                    UserInputService.MouseDeltaSensitivity = SensitivityLockState.MouseDeltaSensitivity
+                end
+                if UserGameSettings and SensitivityLockState.MouseSensitivity ~= nil then
+                    UserGameSettings.MouseSensitivity = SensitivityLockState.MouseSensitivity
+                end
+            end
+            SensitivityLockState.Captured = false
+        end)
+        if restoreLookCollide then attempt("restore collision state", restoreLookCollide) end
+        if restorePlayerOffsets then attempt("restore player offsets", restorePlayerOffsets) end
+        if restoreAntiAim then attempt("restore anti-aim orientation", restoreAntiAim) end
+        attempt("unbind player offset step", function()
+            RunService:UnbindFromRenderStep("DauxPlayerPositionOffsets")
+        end)
+        attempt("restore camera FOV", restoreFov)
+        attempt("restore world visuals", applyWorldVisuals)
+        attempt("restore world overlays", restoreWorldOverlayTransparency)
+        if ConfigTargets.CleanupESP then attempt("remove ESP drawings", ConfigTargets.CleanupESP) end
+
+        for _, control in pairs(ConfigTargets.EQRControls or {}) do
+            if control and control.Set then
+                attempt("disable EQR control", function() control:Set(false) end)
+            end
+        end
+        for key, value in pairs(ConfigTargets.EQRStates or {}) do
+            if type(value) == "boolean" then ConfigTargets.EQRStates[key] = false end
+        end
+        for key, value in pairs(ConfigTargets.AutoErad or {}) do
+            if type(value) == "boolean" then ConfigTargets.AutoErad[key] = false end
+        end
+
+        if WorldWeatherFlash then attempt("remove weather flash", function() WorldWeatherFlash:Destroy() end) end
+        if HitSound then attempt("remove hit sound", function() HitSound:Destroy() end) end
+        attempt("remove target highlight", function() silent_target_highlight:Destroy() end)
+        for index = #RuntimeState.OwnedDrawings, 1, -1 do
+            dispose_drawing(RuntimeState.OwnedDrawings[index])
+        end
+        ConfigTargets.RefreshDiagnostics()
+        attempt("close UI", function() Window:Destroy() end)
+    end
+
+    diagnostics_status:AddButton({Name = "Refresh Status", Callback = function()
+        ConfigTargets.RefreshDiagnostics()
+    end})
+    diagnostics_status:AddButton({Name = "Unload and Restore", Callback = function()
+        ConfigTargets.Unload()
+    end})
+    ConfigTargets.RefreshDiagnostics()
+end
+
 resume(create(function()
-    RenderStepped:Connect(function()
+    connect_tracked(RenderStepped, function()
         applySensitivityLock()
         if SilentAimSettings.FovEnabled then
             applyFov()
@@ -3259,7 +3828,7 @@ local function install_crim_rayhandler_wallbang()
 
     local original_cast_ray
     original_cast_ray = hookfunction(ray_handler.CastRay, newcclosure(function(ray, ignore_list, target, ray_type, ...)
-        if RayHandlerWallbangResolving
+        if RuntimeState.Unloaded or RayHandlerWallbangResolving
             or not SilentAimSettings.WallbangEnabled
             or not rage_silent_aim_active()
             or typeof(ray) ~= "Ray"
@@ -3327,6 +3896,8 @@ if type(namecall_state) ~= "table" then
     hook_environment.__DauxNamecallState = namecall_state
 end
 namecall_state.Settings = SilentAimSettings
+namecall_state.Unloaded = false
+RuntimeState.HookStates.Namecall = namecall_state
 namecall_state.Expected = ExpectedArguments
 namecall_state.RageActive = rage_silent_aim_active
 namecall_state.Chance = CalculateChance
@@ -3340,6 +3911,7 @@ namecall_state.Direction = getDirection
 if not namecall_state.Original then
     hook_environment.__DauxNamecallHandler = function(...)
         local state = getgenv().__DauxNamecallState
+        if state.Unloaded then return state.Original(...) end
         local method = getnamecallmethod()
         local arguments = {...}
         local self = arguments[1]
@@ -3400,10 +3972,12 @@ if type(index_state) ~= "table" then
     index_state = {}
     hook_environment.__DauxIndexState = index_state
 end
+index_state.Unloaded = false
+RuntimeState.HookStates.Index = index_state
 if not index_state.Original then
     hook_environment.__DauxIndexHandler = function(self, Index)
         local state = getgenv().__DauxIndexState
-        if state.Busy or self ~= Mouse or checkcaller()
+        if state.Unloaded or state.Busy or self ~= Mouse or checkcaller()
             or not rage_silent_aim_active()
             or SilentAimSettings.RageSilentAimMethod ~= "Mouse.Hit/Target"
         then
