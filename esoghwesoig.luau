@@ -1678,7 +1678,7 @@ function Library:CreateWindow(properties)
         end
 
         function tab:AddSubtab(subtab_name)
-            local subtab = {Raw = page, Name = subtab_name, _groups = 0, Sections = {}}
+            local subtab = {Raw = page, Name = subtab_name, _groups = 0, Sections = {}, SideSections = {}}
             function subtab:Select()
                 select_subtab(subtab)
             end
@@ -1691,12 +1691,21 @@ function Library:CreateWindow(properties)
             function subtab:AddGroup(group_name, _, side, height)
                 subtab._groups += 1
                 local group_side = side or (subtab._groups % 2 == 1 and "Left" or "Right")
-                local section = page:CreateSection({
-                    Name = group_name or subtab_name or "Section",
-                    Side = group_side,
-                    Size = height or 240
-                })
-                table.insert(subtab.Sections, section)
+                local section = height == nil and subtab.SideSections[group_side] or nil
+                if not section then
+                    section = page:CreateSection({
+                        Name = subtab_name or "Settings",
+                        Side = group_side,
+                        Size = height or 240,
+                        AutoSize = height == nil,
+                        MinSize = 64
+                    })
+                    table.insert(subtab.Sections, section)
+                    if height == nil then subtab.SideSections[group_side] = section end
+                end
+                if group_name and section.CreateHeader then
+                    section:CreateHeader(group_name)
+                end
                 local holder = section.Holder
                 if holder and holder.Parent and holder.Parent.Parent then
                     holder.Parent.Parent.Visible = tab.Selected == subtab
@@ -1777,16 +1786,9 @@ function Library:CreateWindow(properties)
                 end
 
                 function group:AddButton(props)
-                    local control
-                    control = section:CreateToggle({
+                    local control = section:CreateButton({
                         Name = props.Name,
-                        State = false,
-                        Callback = function(value)
-                            if value then
-                                control:Set(false)
-                                if props.Callback then props.Callback() end
-                            end
-                        end
+                        Callback = props.Callback
                     })
                     return register_ui_control(tab, subtab, section, control, props, "button")
                 end
