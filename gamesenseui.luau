@@ -2414,13 +2414,28 @@ local Passed, Statement = pcall(function()
 						--
 						local InputCheck
 						--
+						local page_frame = Content.Page.Page
+						local page_position = page_frame.AbsolutePosition
+						local page_size = page_frame.AbsoluteSize
+						local trigger_position = Content_Holder_Outline.AbsolutePosition
+						local popup_size = Vector2.new(132, 132)
+						local popup_x = trigger_position.X
+						local popup_y = trigger_position.Y + 6
+						if popup_x + popup_size.X > page_position.X + page_size.X then
+							popup_x = trigger_position.X - popup_size.X
+						end
+						if popup_y + popup_size.Y > page_position.Y + page_size.Y then
+							popup_y = trigger_position.Y - popup_size.Y - 6
+						end
+						popup_x = math.clamp(popup_x, page_position.X, math.max(page_position.X, page_position.X + page_size.X - popup_size.X))
+						popup_y = math.clamp(popup_y, page_position.Y, math.max(page_position.Y, page_position.Y + page_size.Y - popup_size.Y))
 						local Content_Open_Holder = utility:RenderObject("Frame", {
 							BackgroundColor3 = Color3.fromRGB(0, 0, 0),
 							BackgroundTransparency = 1,
 							BorderColor3 = Color3.fromRGB(0, 0, 0),
 							BorderSizePixel = 0,
-							Parent = Content.Section.Extra,
-							Position = UDim2.new(0, Content_Holder_Outline.AbsolutePosition.X - Content.Section.Extra.AbsolutePosition.X, 0, Content_Holder_Outline.AbsolutePosition.Y - Content.Section.Extra.AbsolutePosition.Y + 6),
+							Parent = page_frame,
+							Position = UDim2.fromOffset(popup_x - page_position.X, popup_y - page_position.Y),
 							Size = UDim2.new(0, 132, 0, 132),
 							ZIndex = 6
 						})
