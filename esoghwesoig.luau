@@ -3296,7 +3296,7 @@ DiagnosticsGroup:AddButton({Name = "Refresh Auto Erad", Callback = function()
     if ConfigTargets.RefreshDiagnostics then ConfigTargets.RefreshDiagnostics() end
 end})
 
-do
+local function create_quick_access()
 local QuickAccessTab = Window:AddTab("Quick Access", Library.Icons.code)
 local QuickAccessSubtab = QuickAccessTab:AddSubtab("Search")
 local SearchGroup = QuickAccessSubtab:AddGroup("Find a Control", Library.Icons.code)
@@ -3412,6 +3412,7 @@ RuntimeState.RefreshQuickAccess = function()
 end
 RuntimeState.RefreshQuickAccess()
 end
+create_quick_access()
 
 do
     local diagnostics_status = DiagnosticsSubtab:AddGroup("Live Status", Library.Icons.code)
