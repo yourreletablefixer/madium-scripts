@@ -278,6 +278,8 @@ local Passed, Statement = pcall(function()
 			end
 			--
 			do -- // Index Setting
+				Window["ScreenGui"] = ScreenGui
+				Window["MainFrame"] = ScreenGui_MainFrame
 				Window["TabsHolder"] = InnerBorder_InnerFrame_Tabs
 				Window["PagesHolder"] = InnerBorder_InnerFrame_Folder
 			end
@@ -1472,6 +1474,18 @@ local Passed, Statement = pcall(function()
 					--
 					function Content:Get()
 						return Content.State
+					end
+					function Content:SetValues(options)
+						assert(type(options) == "table", "dropdown options must be a table")
+						local previous = Content.Options[Content.State]
+						Content.Options = options
+						Content.State = table.find(options, previous) or math.clamp(Content.State, 1, math.max(#options, 1))
+						if Content.Content.Open then
+							Content.Section:CloseContent()
+						end
+						local selected = Content.Options[Content.State]
+						Outline_Frame_Title.Text = selected and tostring(selected) or ""
+						Outline_Frame_Title2.Text = selected and tostring(selected) or ""
 					end
 					--
 					function Content:Open()
