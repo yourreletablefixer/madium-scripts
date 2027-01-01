@@ -669,6 +669,8 @@ local Passed, Statement = pcall(function()
 		local Section = {
 			Name = (Properties.name or Properties.Name or Properties.title or Properties.Title or "New Section"),
 			Size = (Properties.size or Properties.Size or 150),
+			MinSize = (Properties.minSize or Properties.MinSize or 64),
+			AutoSize = Properties.autoSize == true or Properties.AutoSize == true,
 			Side = (Properties.side or Properties.Side or "Left"),
 			Content = {},
 			Window = self.Window,
@@ -683,7 +685,7 @@ local Passed, Statement = pcall(function()
 				BorderMode = "Inset",
 				BorderSizePixel = 1,
 				Parent = Section.Page[Section.Side],
-				Size = UDim2.new(1, 0, 0, Section.Size),
+				Size = UDim2.new(1, 0, 0, Section.AutoSize and Section.MinSize or Section.Size),
 				ZIndex = 2
 			})
 			-- //
@@ -905,6 +907,11 @@ local Passed, Statement = pcall(function()
 					Holder_Extra_Gradient1.Visible = Holder_Frame_ContentHolder.AbsoluteCanvasSize.Y > Holder_Frame_ContentHolder.AbsoluteWindowSize.Y
 					Holder_Extra_Gradient2.Visible = Holder_Frame_ContentHolder.AbsoluteCanvasSize.Y > Holder_Frame_ContentHolder.AbsoluteWindowSize.Y
 					Holder_Extra_Bar.Visible = Holder_Frame_ContentHolder.AbsoluteCanvasSize.Y > Holder_Frame_ContentHolder.AbsoluteWindowSize.Y
+					if Section.AutoSize then
+						local content_height = Holder_Frame_ContentHolder.AbsoluteCanvasSize.Y + 2
+						local section_height = math.clamp(math.ceil(content_height), Section.MinSize, Section.Size)
+						Section_Holder.Size = UDim2.new(1, 0, 0, section_height)
+					end
                     --
                     if (Holder_Frame_ContentHolder.AbsoluteCanvasSize.Y > Holder_Frame_ContentHolder.AbsoluteWindowSize.Y) then
                         Holder_Extra_ArrowUp.Visible = (Holder_Frame_ContentHolder.CanvasPosition.Y > 5)
@@ -937,6 +944,81 @@ local Passed, Statement = pcall(function()
 	end
 	--
 	do -- // Content
+	function sections:CreateHeader(name)
+		local Header = utility:RenderObject("TextLabel", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Parent = self.Holder,
+			Size = UDim2.new(1, -40, 0, 20),
+			Font = "Code",
+			RichText = true,
+			Text = "<b>" .. tostring(name or "") .. "</b>",
+			TextColor3 = self.Window.Accent,
+			TextSize = 10,
+			TextStrokeTransparency = 1,
+			TextXAlignment = "Left",
+			ZIndex = 4
+		})
+		return Header
+	end
+	--
+		function sections:CreateButton(Properties)
+			Properties = Properties or {}
+			local Content = {
+				Name = (Properties.name or Properties.Name or Properties.title or Properties.Title or "New Button"),
+				Callback = (Properties.callback or Properties.Callback or Properties.callBack or Properties.CallBack or function() end),
+				Window = self.Window,
+				Page = self.Page,
+				Section = self
+			}
+			local Content_Holder = utility:RenderObject("Frame", {
+				BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Parent = self.Holder,
+				Size = UDim2.new(1, 0, 0, 30),
+				ZIndex = 3
+			})
+			local Button_Outline = utility:RenderObject("Frame", {
+				BackgroundColor3 = Color3.fromRGB(12, 12, 12),
+				BorderSizePixel = 0,
+				Parent = Content_Holder,
+				Position = UDim2.new(0, 40, 0, 4),
+				Size = UDim2.new(1, -99, 0, 20),
+				ZIndex = 3
+			})
+			local Button = utility:RenderObject("TextButton", {
+				BackgroundColor3 = Color3.fromRGB(36, 36, 36),
+				BorderSizePixel = 0,
+				Parent = Button_Outline,
+				Position = UDim2.new(0, 1, 0, 1),
+				Size = UDim2.new(1, -2, 1, -2),
+				Font = "Code",
+				RichText = true,
+				Text = Content.Name,
+				TextColor3 = Color3.fromRGB(205, 205, 205),
+				TextSize = 9,
+				TextStrokeTransparency = 1,
+				ZIndex = 4,
+				AutoButtonColor = false
+			})
+			local Button_Gradient = utility:RenderObject("UIGradient", {
+				Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(175, 175, 175)),
+				Rotation = 270,
+				Parent = Button
+			})
+			utility:CreateConnection(Button.MouseButton1Click, function()
+				Content.Callback()
+			end)
+			utility:CreateConnection(Button.MouseEnter, function()
+				Button_Gradient.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(220, 220, 220))
+			end)
+			utility:CreateConnection(Button.MouseLeave, function()
+				Button_Gradient.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(175, 175, 175))
+			end)
+			return Content
+		end
+		--
 		function sections:CreateToggle(Properties)
 			Properties = Properties or {}
 			--
