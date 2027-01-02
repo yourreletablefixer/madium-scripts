@@ -165,18 +165,24 @@ function Library:CreateWindow(cfg)
         Parent = gui,
     })
     Window.Main = main
+    Window.MainFrame = main
 
     local ui_scale = New("UIScale", {Scale = 1, Parent = main})
     Window.UIScale = ui_scale
+    local scale_multiplier = 1
     local function fit_to_viewport()
         local camera = workspace.CurrentCamera
         if not camera then return end
         local viewport = camera.ViewportSize
         local scale = math.min(1, (viewport.X - 12) / 690, (viewport.Y - 12) / 500)
-        ui_scale.Scale = math.max(scale, 0.35)
+        ui_scale.Scale = math.max(scale * scale_multiplier, 0.35)
         main.Position = UDim2.fromScale(0.5, 0.5)
     end
     fit_to_viewport()
+    function Window:SetScale(value)
+        scale_multiplier = math.clamp(tonumber(value) or 1, 0.5, 1.5)
+        fit_to_viewport()
+    end
     if workspace.CurrentCamera then
         workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit_to_viewport)
     end
@@ -342,6 +348,190 @@ function Library:CreateWindow(cfg)
     end
     Window.AttachTooltip = AttachTooltip
 
+    local notifications = New("Frame", {
+        Name = "Notifications",
+        Size = UDim2.fromOffset(280, 260),
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -14, 1, -14),
+        BackgroundTransparency = 1,
+        ZIndex = 3000,
+        Parent = gui,
+    }, {
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Vertical,
+            HorizontalAlignment = Enum.HorizontalAlignment.Right,
+            VerticalAlignment = Enum.VerticalAlignment.Bottom,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 6),
+        }),
+    })
+    local notification_order = 0
+
+    local keybind_list_enabled = false
+    local keybind_records = {}
+    local keybind_list = New("Frame", {
+        Name = "KeybindList",
+        Size = UDim2.fromOffset(230, 30),
+        Position = UDim2.new(0, 16, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        BackgroundColor3 = Theme.WindowBg,
+        BackgroundTransparency = 0.05,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 2900,
+        Parent = gui,
+    }, {Corner(6), Stroke(Theme.Accent, 0.35)})
+    Label({
+        Text = "ACTIVE BINDS",
+        Font = Theme.FontBold,
+        TextSize = 11,
+        TextColor3 = Theme.Accent,
+        Position = UDim2.fromOffset(10, 5),
+        Size = UDim2.new(1, -20, 0, 16),
+        ZIndex = 2901,
+        Parent = keybind_list,
+    })
+
+    local function refresh_keybind_list()
+        for _, record in ipairs(keybind_records) do
+            if record.Row then
+                record.Row:Destroy()
+                record.Row = nil
+            end
+        end
+        local active_count = 0
+        for _, record in ipairs(keybind_records) do
+            if record.Active and record.Key then
+                active_count += 1
+                local y = 25 + (active_count - 1) * 19
+                local row = New("Frame", {
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Position = UDim2.fromOffset(9, y),
+                    Size = UDim2.new(1, -18, 0, 18),
+                    ZIndex = 2901,
+                    Parent = keybind_list,
+                })
+                record.Row = row
+                Label({
+                    Text = record.Name,
+                    TextSize = 12,
+                    TextColor3 = Theme.Text,
+                    Size = UDim2.new(1, -64, 1, 0),
+                    ZIndex = 2902,
+                    Parent = row,
+                })
+                Label({
+                    Text = record.Key.Name,
+                    TextSize = 12,
+                    TextColor3 = Theme.TextDisabled,
+                    TextXAlignment = Enum.TextXAlignment.Right,
+                    Position = UDim2.new(1, -60, 0, 0),
+                    Size = UDim2.new(0, 60, 1, 0),
+                    ZIndex = 2902,
+                    Parent = row,
+                })
+            end
+        end
+        keybind_list.Size = UDim2.fromOffset(230, 30 + active_count * 19)
+        keybind_list.Visible = keybind_list_enabled and active_count > 0
+    end
+
+    function Window:SetKeybindListVisible(visible)
+        keybind_list_enabled = visible == true
+        refresh_keybind_list()
+        return keybind_list_enabled
+    end
+
+    function Window:ToggleKeybindList()
+        return self:SetKeybindListVisible(not keybind_list_enabled)
+    end
+
+    function Window:Notify(config)
+        config = type(config) == "table" and config or {Text = tostring(config)}
+        notification_order += 1
+        local toast = New("Frame", {
+            Name = "Notification",
+            Size = UDim2.fromOffset(270, 58),
+            BackgroundColor3 = Theme.FrameInactive,
+            BackgroundTransparency = 0.05,
+            BorderSizePixel = 0,
+            LayoutOrder = notification_order,
+            ZIndex = 3001,
+            Parent = notifications,
+        }, {Corner(6), Stroke(Theme.Accent, 0.35)})
+        local heading = Label({
+            Text = tostring(config.Title or "Notification"),
+            TextColor3 = Theme.Text,
+            Font = Theme.FontBold,
+            Size = UDim2.new(1, -18, 0, 18),
+            Position = UDim2.fromOffset(9, 6),
+            ZIndex = 3002,
+            Parent = toast,
+        })
+        local message = Label({
+            Text = tostring(config.Text or config.Message or ""),
+            TextColor3 = Theme.TextDisabled,
+            TextSize = 12,
+            TextWrapped = true,
+            Size = UDim2.new(1, -18, 0, 28),
+            Position = UDim2.fromOffset(9, 26),
+            ZIndex = 3002,
+            Parent = toast,
+        })
+        if config.AutoClose ~= false then
+            task.delay(math.clamp(tonumber(config.Time or config.Duration) or 4, 0.5, 30), function()
+                if not toast.Parent then return end
+                Tween(toast, 0.2, {BackgroundTransparency = 1})
+                Tween(heading, 0.2, {TextTransparency = 1})
+                Tween(message, 0.2, {TextTransparency = 1})
+                task.delay(0.22, function()
+                    if toast.Parent then toast:Destroy() end
+                end)
+            end)
+        end
+        return toast
+    end
+
+    function Window:PlaySound(sound_id, volume)
+        if type(sound_id) ~= "string" or sound_id == "" then return nil end
+        local sound = New("Sound", {
+            SoundId = sound_id,
+            Volume = math.clamp(tonumber(volume) or 0.5, 0, 1),
+            Parent = gui,
+        })
+        sound.Ended:Connect(function()
+            sound:Destroy()
+        end)
+        sound:Play()
+        return sound
+    end
+
+    function Window:SetTheme(values)
+        assert(type(values) == "table", "theme values must be a table")
+        for name, color in pairs(values) do
+            local old_color = Theme[name]
+            if old_color and typeof(old_color) == "Color3" and typeof(color) == "Color3" then
+                Theme[name] = color
+                for _, object in ipairs(gui:GetDescendants()) do
+                    if object:IsA("GuiObject") and object.BackgroundColor3 == old_color then
+                        object.BackgroundColor3 = color
+                    end
+                    if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox"))
+                        and object.TextColor3 == old_color then
+                        object.TextColor3 = color
+                    end
+                    if (object:IsA("ImageLabel") or object:IsA("ImageButton")) and object.ImageColor3 == old_color then
+                        object.ImageColor3 = color
+                    end
+                    if object:IsA("UIStroke") and object.Color == old_color then
+                        object.Color = color
+                    end
+                end
+            end
+        end
+    end
+
     local function Panel(x, y, w, h, ox, oy, ew, eh, alpha)
         local clip = New("Frame", {
             Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y),
@@ -477,11 +667,13 @@ function Library:CreateWindow(cfg)
         function Tab:Select()
             if Window.CurrentTab == Tab then return end
             for _, t in ipairs(Window.Tabs) do
+                t.Open = false
                 Tween(t.Button, .3, { BackgroundTransparency = 1 })
                 t.SubBar.Visible = false
                 for _, s in ipairs(t.Subtabs) do s.Page.Visible = false end
             end
             Window.CurrentTab = Tab
+            Tab.Open = true
             Tween(btn, .3, { BackgroundTransparency = 0.5 })
             layoutSubs()
             if Tab.Current then Tab.Current.Page.Visible = true elseif Tab.Subtabs[1] then Tab.Subtabs[1]:Select() end
@@ -551,6 +743,8 @@ function Library:CreateWindow(cfg)
                     New("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
                     New("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }),
                 })
+                G.Name, G.Side, G.Frame = gname, side, holder
+                G.Holder, G.ControlList = col, list
                 local n = 0
                 local function row(h)
                     n += 1
@@ -692,11 +886,20 @@ function Library:CreateWindow(cfg)
                         Tween(popup, .2, { Size = UDim2.fromOffset(130, math.min(#items, 8) * 20) })
                     end
                     function obj:Set(v)
-                        sel = v; pv.Text = tostring(v)
+                        sel = v; pv.Text = tostring(v or "")
                         flag(o.Flag, v)
                         if o.Callback then task.spawn(o.Callback, v) end
                     end
-                    function obj:Refresh(newItems) items = newItems; if open then build() end end
+                    function obj:Refresh(newItems)
+                        items = newItems or {}
+                        if not table.find(items, sel) then
+                            sel = items[1]
+                            pv.Text = tostring(sel or "")
+                            flag(o.Flag, sel)
+                        end
+                        if open then build() end
+                    end
+                    obj.SetValues = obj.Refresh
                     function obj:Get() return sel end
                     box.MouseEnter:Connect(function() Tween(box, .2, { BackgroundColor3 = Theme.FrameInactive:Lerp(Theme.FrameActive, .5) }) end)
                     box.MouseLeave:Connect(function() Tween(box, .2, { BackgroundColor3 = Theme.FrameInactive }) end)
@@ -870,6 +1073,42 @@ function Library:CreateWindow(cfg)
                         TextColor3 = Theme.TextDisabled, Parent = r,
                     }, { Corner(3), Stroke() })
                     local listening = false
+                    local active = false
+                    local mode = o.Mode == "Hold" and "Hold" or "Toggle"
+                    local obj = {Value = key}
+                    local bind_record = {
+                        Name = tostring(o.Name or "Keybind"),
+                        Key = key,
+                        Active = false,
+                    }
+                    table.insert(keybind_records, bind_record)
+                    local function resolve_key(value)
+                        if typeof(value) == "EnumItem" then
+                            return value.EnumType == Enum.KeyCode and value or nil
+                        end
+                        local name = type(value) == "table" and (value[2] or value[1]) or value
+                        if type(name) ~= "string" then return nil end
+                        for _, candidate in ipairs(Enum.KeyCode:GetEnumItems()) do
+                            if candidate.Name == name then return candidate end
+                        end
+                    end
+                    function obj:Set(value)
+                        key = resolve_key(value)
+                        obj.Value = key
+                        if active and mode == "Hold" and o.Callback then
+                            task.spawn(o.Callback, false)
+                        end
+                        active = false
+                        bind_record.Key = key
+                        bind_record.Active = false
+                        b.Text = key and key.Name or "None"
+                        flag(o.Flag, key)
+                        refresh_keybind_list()
+                    end
+                    function obj:Get()
+                        return key and {"KeyCode", key.Name} or {}
+                    end
+                    obj:Set(key)
                     b.MouseButton1Click:Connect(function()
                         if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
                             listening = false
@@ -882,20 +1121,38 @@ function Library:CreateWindow(cfg)
                     UserInputService.InputBegan:Connect(function(i, gp)
                         if listening and i.UserInputType == Enum.UserInputType.Keyboard then
                             listening = false
-                            key = (i.KeyCode ~= Enum.KeyCode.Escape) and i.KeyCode or nil
-                            b.Text = key and key.Name or "None"
-                            flag(o.Flag, key)
-                        elseif not gp and key and i.KeyCode == key and o.Callback then
-                            task.spawn(o.Callback, key)
+                            obj:Set(i.KeyCode ~= Enum.KeyCode.Escape and i.KeyCode or nil)
+                        elseif r.Parent and not gp and key and i.KeyCode == key then
+                            if mode == "Hold" then
+                                if not active then
+                                    active = true
+                                    bind_record.Active = true
+                                    refresh_keybind_list()
+                                    if o.Callback then task.spawn(o.Callback, true) end
+                                end
+                            else
+                                bind_record.Active = not bind_record.Active
+                                refresh_keybind_list()
+                                if o.Callback then task.spawn(o.Callback, key) end
+                            end
                         end
                     end)
-                    flag(o.Flag, key)
+                    UserInputService.InputEnded:Connect(function(i)
+                        if r.Parent and mode == "Hold" and active and key and i.KeyCode == key then
+                            active = false
+                            bind_record.Active = false
+                            refresh_keybind_list()
+                            if o.Callback then task.spawn(o.Callback, false) end
+                        end
+                    end)
+                    return obj
                 end
 
                 function G:AddSeparator()
                     local r = row(1)
                     r.BackgroundColor3 = Theme.Border; r.BackgroundTransparency = 0.94; r.BorderSizePixel = 0
                 end
+                G.AddLine = G.AddSeparator
 
                 function G:AddLabel(text)
                     local r = row(14)
@@ -929,6 +1186,7 @@ function Library:CreateWindow(cfg)
     return Window
 end
 
+if getgenv and getgenv().NeverloseUIDemo == true then
 local Window = Library:CreateWindow({
     Title = "NEVERLOSE",
     User  = "Barlas",
@@ -1093,5 +1351,6 @@ local s2 = SGen:AddGroup("Lua", Icons.code, "Right")
 s2:AddCheckbox({ Name = "Allow scripts", Flag = "lua_allow" })
 s2:AddCheckbox({ Name = "Auto load", Flag = "lua_autoload" })
 s2:AddButton({ Name = "Reload scripts", Callback = function() print("scripts reloaded") end })
+end
 
 return Library
