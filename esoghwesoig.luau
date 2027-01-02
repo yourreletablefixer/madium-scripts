@@ -1515,18 +1515,44 @@ local function getTriggerTarget()
 end
 
 -- ui creating & handling
-local path = load_dependency(
-    "https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/gamesenseui.luau",
-    "gamesenseui.luau"
-)
-local ui_source = path
-if isfile and isfile("gamesenseui.luau") then
-    local local_ui_source = readfile("gamesenseui.luau")
-    if local_ui_source:find("CreateCategoryBar", 1, true) then
-        ui_source = local_ui_source
+local function load_ui_library(backend_name)
+    local backends = {
+        gamesenseui = {
+            Url = "https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/gamesenseui.luau",
+            Path = "gamesenseui.luau",
+            Marker = "CreateCategoryBar"
+        },
+        neverloseui = {
+            Url = "https://raw.githubusercontent.com/yourreletablefixer/madium-scripts/refs/heads/main/neverloseui.luau",
+            Path = "neverloseui.luau",
+            Marker = "function Neverlose_Main:Window"
+        }
+    }
+    local backend = assert(backends[backend_name], "unknown UI backend: " .. tostring(backend_name))
+    local source
+    if isfile and isfile(backend.Path) then
+        local local_source = readfile(backend.Path)
+        if local_source:find(backend.Marker, 1, true) then
+            source = local_source
+        end
     end
+    if not source then
+        source = load_dependency(backend.Url, backend.Path)
+    end
+    local loaded_library, load_error = loadstring(source)
+    assert(loaded_library, "UI library compile error: " .. tostring(load_error))
+    return loaded_library()
 end
-local Library = loadstring(ui_source)()
+
+local UI_BACKEND = "gamesenseui"
+RuntimeState.UiBackend = UI_BACKEND
+local Library
+if UI_BACKEND == "neverloseui" then
+    RuntimeState.LegacyUi = load_ui_library(UI_BACKEND)
+    Library = {Icons = {}}
+else
+    Library = load_ui_library(UI_BACKEND)
+end
 
 Library.Icons = Library.Icons or {
     crosshairs = "rbxassetid://8547249956",
@@ -1613,7 +1639,193 @@ local function make_textbox(section, properties)
     return result
 end
 
+if RuntimeState.UiBackend == "neverloseui" then
+    RuntimeState.CreateLegacyWindow = function(properties)
+        local legacy = RuntimeState.LegacyUi
+        local raw_window = legacy:Window({
+            Title = properties.Title or "Madium",
+            CFG = "Madium/esoghwesoig",
+            Key = "RightControl",
+            External = {KeySystem = false, Key = {}}
+        })
+        local pages = {}
+        local categories = {}
+        local current_category
+        local window = {Raw = raw_window}
+        local scale = Instance.new("UIScale")
+        scale.Scale = math.clamp(tonumber(SilentAimSettings.MenuScale) or 1, 0.7, 1.3)
+        scale.Parent = legacy.MainFrame
+
+        function window:SetScale(value)
+            SilentAimSettings.MenuScale = math.clamp(tonumber(value) or 1, 0.7, 1.3)
+            scale.Scale = SilentAimSettings.MenuScale
+        end
+        function window:Center()
+            legacy.MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+        end
+        function window:Destroy()
+            if legacy.Gui then legacy.Gui:Destroy() end
+        end
+        function window:AddCategory(name)
+            current_category = name
+        end
+
+        function window:AddTab(name)
+            local category_name = current_category or name
+            local raw_category = categories[category_name]
+            if not raw_category then
+                raw_category = raw_window:TSection(category_name)
+                categories[category_name] = raw_category
+            end
+            local tab = {Name = name, Raw = {Open = false}, Subtabs = {}, Selected = nil}
+            function tab.Raw:Set(state)
+                self.Open = state
+                if state and tab.Selected then tab.Selected:Select() end
+            end
+
+            function tab:AddSubtab(subtab_name)
+                local raw_page = raw_category:Tab(subtab_name)
+                local subtab = {Name = subtab_name, Raw = raw_page, Sections = {}}
+                table.insert(pages, raw_page)
+                table.insert(tab.Subtabs, subtab)
+
+                function subtab:Select()
+                    for _, page in ipairs(pages) do
+                        page.Container.Visible = page == raw_page
+                        page.TabButton.BackgroundTransparency = page == raw_page and 0.5 or 1
+                        local title = page.TabButton:FindFirstChild("TabTitle")
+                        if title then
+                            title.TextColor3 = page == raw_page
+                                and Color3.fromRGB(255, 255, 255)
+                                or Color3.fromRGB(180, 180, 180)
+                        end
+                    end
+                    tab.Selected = subtab
+                    tab.Raw.Open = true
+                end
+
+                function subtab:AddGroup(group_name)
+                    local raw_section = raw_page:Section(group_name or subtab_name)
+                    local section = {
+                        Name = group_name or subtab_name,
+                        Holder = raw_page.Container,
+                        Raw = raw_section
+                    }
+                    table.insert(subtab.Sections, section)
+                    local group = {Raw = raw_section}
+
+                    function group:AddCheckbox(props)
+                        local ready = false
+                        local control = raw_section:Toggle(props.Name, function(value)
+                            if ready and props.Callback then props.Callback(value) end
+                        end)
+                        control:Set(props.Default == true)
+                        ready = true
+                        function control:Get() return control.Value end
+                        return register_ui_control(tab, subtab, section, control, props, "checkbox")
+                    end
+
+                    function group:AddSlider(props)
+                        local ready = false
+                        local control = raw_section:Slider(
+                            props.Name,
+                            props.Min or 0,
+                            props.Max or 100,
+                            props.Default or props.Min or 0,
+                            function(value)
+                                if ready and props.Callback then props.Callback(tonumber(value) or value) end
+                            end,
+                            props.Decimals or 0
+                        )
+                        function control:Get() return tonumber(control.Value) or control.Value end
+                        ready = true
+                        return register_ui_control(tab, subtab, section, control, props, "slider")
+                    end
+
+                    function group:AddDropdown(props)
+                        local items = props.Items or {}
+                        local display_items = #items > 0 and items or {"No options"}
+                        local ready = false
+                        local control = raw_section:Dropdown(props.Name, display_items, function(value)
+                            if ready and props.Callback and table.find(items, value) then
+                                props.Callback(value)
+                            end
+                        end)
+                        local raw_set = control.Set
+                        local raw_refresh = control.Refresh
+                        function control:Set(value)
+                            local selected = type(value) == "number" and items[dropdown_index(items, value)] or value
+                            if selected and table.find(items, selected) then raw_set(control, selected) end
+                        end
+                        function control:Get() return control.Value end
+                        function control:SetValues(values)
+                            local previous = control.Value
+                            items = values
+                            display_items = #items > 0 and items or {"No options"}
+                            raw_refresh(control, display_items)
+                            ready = false
+                            if #items > 0 then
+                                control:Set(table.find(items, previous) and previous or items[1])
+                            else
+                                control.Value = nil
+                                control.ValueLabel.Text = ""
+                            end
+                            ready = true
+                        end
+                        local initial = dropdown_index(items, props.Default)
+                        control:Set(items[initial])
+                        ready = true
+                        return register_ui_control(tab, subtab, section, control, props, "dropdown")
+                    end
+
+                    function group:AddColorPicker(props)
+                        local ready = false
+                        local control = raw_section:Colorpicker(props.Name, props.Default or Color3.new(1, 1, 1), function(value)
+                            if ready and props.Callback then props.Callback(value) end
+                        end)
+                        function control:Get() return control.Value end
+                        ready = true
+                        return register_ui_control(tab, subtab, section, control, props, "color")
+                    end
+
+                    function group:AddKeybind(props)
+                        local control = raw_section:Keybind(props.Name, props.Callback, props.Mode, props.Default)
+                        local key = props.Flag or props.Name
+                        if key then ConfigTargets.Keybinds[key] = control end
+                        return register_ui_control(tab, subtab, section, control, props, "keybind")
+                    end
+
+                    function group:AddButton(props)
+                        local control = raw_section:Button(props.Name, props.Callback)
+                        return register_ui_control(tab, subtab, section, control, props, "button")
+                    end
+
+                    function group:AddTextbox(props)
+                        local control = raw_section:TextBox(props.Name, props.Callback, props)
+                        return register_ui_control(tab, subtab, section, control, props, "textbox")
+                    end
+
+                    function group:AddLabel(text)
+                        return raw_section:Label(text)
+                    end
+
+                    if not tab.Selected then subtab:Select() end
+                    return group
+                end
+
+                if not tab.Selected then subtab:Select() end
+                return subtab
+            end
+            return tab
+        end
+        return window
+    end
+end
+
 function Library:CreateWindow(properties)
+    if RuntimeState.UiBackend == "neverloseui" then
+        return RuntimeState.CreateLegacyWindow(properties)
+    end
     local raw_window = raw_create_window(self, properties)
     local window = {Raw = raw_window}
     local scale = Instance.new("UIScale")
